@@ -1,5 +1,9 @@
 # Releasing rproj
 
+**0.24.1 is the next public alpha candidate.** It includes the Rokit project
+tool setup and desktop Activity fixes. See the
+[candidate notes](releases/release-notes-0.24.1.md).
+
 The published baseline is **0.24.0, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `4fc281041165a41ca625abdb31cbe8450c4277f3`. The annotated tag and

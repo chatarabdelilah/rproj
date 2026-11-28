@@ -6338,7 +6338,7 @@ dependencies = [
 
 [[package]]
 name = "rproj"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "anstream",
  "anstyle",
@@ -6372,7 +6372,7 @@ dependencies = [
 
 [[package]]
 name = "rproj-core"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "anstream",
  "anyhow",
@@ -6394,7 +6394,7 @@ dependencies = [
 
 [[package]]
 name = "rproj-desktop"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "anyhow",
  "chrono",
