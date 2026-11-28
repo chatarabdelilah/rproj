@@ -22,13 +22,13 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**0.24.1 alpha candidate.** The patch collects the Rokit tool setup and
+**0.24.1 is the published CLI and core alpha.** The patch collects the Rokit tool setup and
 desktop Activity fixes. Windows acceptance covered reviewed updates, scoped
 Custom Test and plain-text Activity output, Watch restart and stop, Copy Source
 through the clipboard, and Catalog browser handoff.
-[Candidate notes](releases/release-notes-0.24.1.md).
+[Release notes](releases/release-notes-0.24.1.md).
 
-**November 28 — 0.24.0 is the published CLI and core alpha.** The Windows
+**November 28 — 0.24.0 shipped as a CLI and core alpha.** The Windows
 desktop workbench replaces Ratatui, and direct CLI commands remain available.
 [Release notes](releases/release-notes-0.24.0.md).
 
