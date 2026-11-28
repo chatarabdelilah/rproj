@@ -447,10 +447,13 @@ async fn drain(
 ) -> Result<()> {
     use tokio::io::AsyncReadExt;
     let mut bytes = [0; 8192];
+    let mut strip = anstream::adapter::StripBytes::new();
     let mut pending = Vec::new();
     loop {
         let n = pipe.read(&mut bytes).await?;
-        pending.extend_from_slice(&bytes[..n]);
+        for printable in strip.strip_next(&bytes[..n]) {
+            pending.extend_from_slice(printable);
+        }
         let keep = match std::str::from_utf8(&pending) {
             Ok(_) => pending.len(),
             Err(error) if error.error_len().is_none() && n != 0 => error.valid_up_to(),
@@ -473,6 +476,42 @@ async fn drain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn worker_output_strips_lute_formatting_across_reads() {
+        use tokio::io::AsyncReadExt;
+
+        let pipe = AsyncReadExt::chain(
+            b"\x1b[1mResults: \x1b".as_slice(),
+            b"[22m\x1b[32m1 passed\x1b[39m, ".as_slice(),
+        )
+        .chain(b"\x1b[31".as_slice())
+        .chain(b"m0 failed\x1b[39m of 1\r\n\t\xf0\x9f".as_slice())
+        .chain(b"\xa6\x80\n".as_slice());
+        let events = Arc::new(std::sync::Mutex::new(String::new()));
+        let collected = events.clone();
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(drain(
+                pipe,
+                true,
+                Arc::new(move |event| {
+                    let OperationEvent::Output { stderr, text } = event else {
+                        panic!("expected output");
+                    };
+                    assert!(stderr);
+                    collected.lock().unwrap().push_str(&text);
+                }),
+            ))
+            .unwrap();
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            "Results: 1 passed, 0 failed of 1\n\t🦀\n"
+        );
+    }
     #[test]
     fn cancellation_is_shared_and_controls_require_acknowledgement() {
         let flag = Cancellation::default();
