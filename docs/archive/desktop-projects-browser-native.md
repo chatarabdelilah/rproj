@@ -1,5 +1,7 @@
 # Native Projects browser
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 1 against clean main `3f3e723`. The owner selected the
 [preview-and-open design](desktop-projects-browser-design.md) for implementation.
 The earlier wireframe review is a design decision. Its manual rendering and

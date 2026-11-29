@@ -1,5 +1,7 @@
 # Project Tool Setup design
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 16, 2026 against clean main `0d3f6a6`: a separate Soft
 Tool → Review → Results conversation proposal. One tool per review; close waits
 for confirmed completion. Native implementation requires subsequent design approval.

@@ -1,5 +1,7 @@
 # Machine Setup proposal acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 October 23, 2026. This is evidence for a conversation prototype, not native
 acceptance. [Approved scope](desktop-machine-setup-design.md) covers the Soft
 Selections → Review → Results flow. Owner visual-design review is pending.

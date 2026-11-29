@@ -1,5 +1,7 @@
 # Existing-project composition worker
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Private protocol 1 extends the matching bundled CLI with `composition-context`
 and `composition-job`; public commands, project formats, inspection JSON and
 desktop preference schemas are unchanged. Existing worker verbs are unchanged.

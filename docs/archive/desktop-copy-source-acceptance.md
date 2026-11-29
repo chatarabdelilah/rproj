@@ -1,5 +1,7 @@
 # Copy Source wireframe acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The owner approved the [design scope](desktop-copy-source-design.md), not native
 implementation, on November 8 against main `64948d9`. The separate
 [prototype](../prototypes/copy-source.html) contains only labeled sample data.

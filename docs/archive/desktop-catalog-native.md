@@ -1,5 +1,7 @@
 # Native Catalog browser
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 7, 2026, against clean main `b7d997b`. The owner approved
 the [Soft Catalog proposal](desktop-catalog-browser-design.md) and two sequential
 reviewed PRs: shared catalog guidance, then native controls.

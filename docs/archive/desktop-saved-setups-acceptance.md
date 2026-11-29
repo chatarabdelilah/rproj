@@ -1,5 +1,7 @@
 # Saved Setups proposal acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 October 27, 2026. This records a conversation prototype, not native acceptance.
 [Design scope](desktop-saved-setups-design.md) uses the approved Soft shell and
 review-first editor. Owner review of this specific flow is pending.

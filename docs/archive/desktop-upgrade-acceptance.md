@@ -1,5 +1,7 @@
 # Upgrade proposal acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Updated October 19, 2026. This records conversation-prototype validation and
 automated worker/native checkpoints, without claiming real-window acceptance.
 The owner selected native Upgrade as the next parity gap,

@@ -1,5 +1,7 @@
 # Native Machine Setup implementation
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved October 24, 2026 against main `a56533a`. The owner approved three
 sequential reviewed PRs: shared planning/execution, a private cooperative-Stop
 worker, then the Soft Selections → Review → Results controls. Version 0.22.0

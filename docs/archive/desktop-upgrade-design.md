@@ -1,5 +1,7 @@
 # Native Upgrade review design
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved scope October 18, 2026, against clean main `490e2ee`: build a separate
 interactive Soft proposal before planning native implementation. The owner chose
 unified diffs and retained the terminal's Apply-all policy. Native preview launches

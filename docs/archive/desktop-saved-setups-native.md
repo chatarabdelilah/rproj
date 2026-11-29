@@ -1,5 +1,7 @@
 # Native Saved Setups implementation
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved October 27, 2026 against clean main `58d08e0`. The owner approved the
 Soft review-first design and explicit New Project handoff, then approved native
 implementation through three sequential reviewed PRs.

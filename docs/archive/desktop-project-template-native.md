@@ -1,5 +1,7 @@
 # Native Project Template implementation
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved October 30, 2026, against clean main `2f19bb0`. Published version remains
 0.22.0. The owner approved Explorer / Advanced JSON → Review → Save and selected
 machine/global Rojo for native validation, independent of the browsed project.

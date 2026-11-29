@@ -1,5 +1,7 @@
 # Native Configure Tools implementation
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved October 20 against `3ccade4`. Delivery uses three sequential reviewed
 PRs: shared model/execution, private worker, then native controls. The published
 baseline remains 0.22.0. Native launches and real-window acceptance remain paused.

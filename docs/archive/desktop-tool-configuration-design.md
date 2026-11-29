@@ -1,5 +1,7 @@
 # Native Configure Tools proposal
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 ## Native implementation approval — October 20, 2026
 
 The owner approved Settings → Review against main `3ccade4`, delivered through

@@ -1,5 +1,7 @@
 # Release-Hardening Audit
 
+**Status as of November 29, 2026.** These entries record observations at the stated dates. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause. See the [current roadmap](../plan.md#current-state) for current development and acceptance priorities.
+
 ## November 28 — 0.24.0 Windows desktop acceptance
 
 The owner ran Machine Setup in the Windows test VM with all six categories

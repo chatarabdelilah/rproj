@@ -1,5 +1,7 @@
 # Copy Source review design
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved design scope, November 8, 2026, against main `64948d9`. This milestone
 delivers a separate Soft conversation proposal, not native implementation.
 Published version remains 0.22.0; native previews remain paused.
