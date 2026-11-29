@@ -547,6 +547,7 @@ impl Workbench {
                 .collect(),
         );
         let empty = visible.is_empty();
+        let copy_lines = Arc::clone(&visible);
         let widest = visible
             .iter()
             .enumerate()
@@ -590,6 +591,17 @@ impl Workbench {
                             .id("output-filter")
                             .aria_label("Search output")
                             .w(rems(18.)),
+                    )
+                    .child(
+                        Button::new("copy-output")
+                            .ghost()
+                            .label("Copy output")
+                            .disabled(empty)
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                    copy_lines.join("\n"),
+                                ));
+                            }),
                     )
                     .child(Button::new("clear-output").ghost().label("Clear").on_click(
                         cx.listener(|this, _, _, cx| {

@@ -341,7 +341,7 @@ impl Programs {
                     }
                 });
                 cmd.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(
-                    windows::Win32::System::Threading::CREATE_NO_WINDOW,
+                    windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
                 ));
                 let mut child = cmd.spawn()?;
                 match tokio::time::timeout(std::time::Duration::from_secs(240), child.wait()).await
