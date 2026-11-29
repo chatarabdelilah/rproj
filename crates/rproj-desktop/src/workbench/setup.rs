@@ -92,7 +92,7 @@ impl Default for SetupSession {
 }
 impl SetupSession {
     pub(super) fn has_unsaved_changes(&self) -> bool {
-        self.dirty() && self.result.is_none()
+        self.dirty()
     }
 
     fn dirty(&self) -> bool {

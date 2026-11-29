@@ -35,28 +35,35 @@ impl Release {
     }
 }
 
-fn candidate(record: &Value, current: &Version) -> Option<Release> {
-    if record["draft"].as_bool()? || !record["prerelease"].as_bool()? {
-        return None;
+fn candidate(record: &Value, current: &Version) -> Result<Option<Release>> {
+    if record["draft"].as_bool() != Some(false) || record["prerelease"].as_bool() != Some(true) {
+        return Ok(None);
     }
-    let tag = record["tag_name"].as_str()?;
-    let version = Version::parse(tag.strip_prefix('v')?).ok()?;
+    let Some(version) = record["tag_name"]
+        .as_str()
+        .and_then(|tag| tag.strip_prefix('v'))
+        .and_then(|tag| Version::parse(tag).ok())
+    else {
+        return Ok(None);
+    };
     if &version <= current || !version.pre.is_empty() || !version.build.is_empty() {
-        return None;
+        return Ok(None);
     }
     let name = format!("rproj-{version}-windows-x86_64-setup.exe");
-    record["assets"]
-        .as_array()?
+    Ok(record["assets"]
+        .as_array()
+        .with_context(|| format!("Release v{version} has an invalid asset list"))?
         .iter()
         .any(|asset| {
             asset["name"].as_str() == Some(&name) && asset["state"].as_str() == Some("uploaded")
         })
-        .then_some(Release { version })
+        .then_some(Release { version }))
 }
 
 pub fn discover(current: &str) -> Result<Option<Release>> {
     let current = Version::parse(current)?;
     let mut latest: Option<Release> = None;
+    let mut invalid_release = None;
     for page in 1..=5 {
         let mut response = crate::release_http::get(
             &format!("{RELEASES_API}?per_page=100&page={page}"),
@@ -74,18 +81,25 @@ pub fn discover(current: &str) -> Result<Option<Release>> {
             .limit(8 * 1024 * 1024)
             .read_to_string()?;
         let records: Vec<Value> = serde_json::from_str(&body)?;
-        for release in records
-            .iter()
-            .filter_map(|record| candidate(record, &current))
-        {
-            if latest
-                .as_ref()
-                .is_none_or(|previous| release.version > previous.version)
-            {
-                latest = Some(release);
+        for record in &records {
+            match candidate(record, &current) {
+                Ok(Some(release))
+                    if latest
+                        .as_ref()
+                        .is_none_or(|previous| release.version > previous.version) =>
+                {
+                    latest = Some(release);
+                }
+                Ok(_) => {}
+                Err(error) => invalid_release = Some(error),
             }
         }
         if records.len() < 100 {
+            if latest.is_none()
+                && let Some(error) = invalid_release
+            {
+                return Err(error);
+            }
             return Ok(latest);
         }
     }
@@ -237,6 +251,7 @@ mod tests {
         assert!(
             candidate(&record, &current)
                 .unwrap()
+                .unwrap()
                 .installer_url()
                 .ends_with("/v0.26.0/rproj-0.26.0-windows-x86_64-setup.exe")
         );
@@ -248,8 +263,15 @@ mod tests {
         ] {
             let mut invalid = record.clone();
             invalid[key] = value;
-            assert!(candidate(&invalid, &current).is_none());
+            assert!(candidate(&invalid, &current).unwrap().is_none());
         }
-        assert!(candidate(&record, &Version::parse("0.26.0").unwrap()).is_none());
+        assert!(
+            candidate(&record, &Version::parse("0.26.0").unwrap())
+                .unwrap()
+                .is_none()
+        );
+        let mut malformed = record;
+        malformed["assets"] = json!({});
+        assert!(candidate(&malformed, &current).is_err());
     }
 }
