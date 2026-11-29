@@ -150,7 +150,9 @@ impl Workbench {
             .child("Captured project — browsing never retargets this draft. Values are arguments, not a shell command.");
         if let Some(context) = &state.context {
             review = review.child(match context.runner {
-                rproj_core::creation::graph::TestRunner::TestEz => "Runner: TestEZ (Lute)",
+                rproj_core::creation::graph::TestRunner::TestEz => {
+                    "Runner: Lute (Lute-native tests)"
+                }
                 rproj_core::creation::graph::TestRunner::JestRoblox => match context.backend {
                     rproj_core::creation::graph::JestBackend::Studio => {
                         "Runner: Jest Roblox · Recorded backend: Studio"

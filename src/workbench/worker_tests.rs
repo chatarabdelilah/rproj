@@ -200,6 +200,11 @@ struct Captured {
 }
 
 impl Captured {
+    fn assert_no_tool_ran(&self) {
+        assert!(!self.stdout.contains("fixture Lute stdout"));
+        assert!(!self.stderr.contains("fixture Lute stderr"));
+    }
+
     fn assert_tool_ran(&self, args: &[&str], project: &Path) {
         let output = format!("fixture Lute stdout: {args:?}");
         let lines: Vec<_> = self
@@ -227,39 +232,26 @@ impl Captured {
 fn shared_dispatcher_reports_pass_fail_and_both_streams_without_changing_fixtures() {
     let fixture = Fixture::new();
     let watch_before = project_snapshot(&fixture.watch);
-    for (operation, args, failed_code, error) in [
-        (
-            Operation::Check,
-            &["run", "check"][..],
-            1,
-            "lute run check failed",
-        ),
-        (
-            Operation::Test,
-            &["test"][..],
-            7,
-            "lute reported test failures (exit code 7)",
-        ),
-    ] {
-        let passed = fixture.run(operation, 0);
-        passed.assert_tool_ran(args, &fixture.project);
-        assert_eq!(passed.outcome, OperationOutcome::Succeeded);
-        assert_eq!(project_snapshot(&fixture.watch), watch_before);
+    let passed = fixture.run(Operation::Check, 0);
+    passed.assert_tool_ran(&["run", "check"], &fixture.project);
+    assert_eq!(passed.outcome, OperationOutcome::Succeeded);
 
-        let failed = fixture.run(operation, 7);
-        failed.assert_tool_ran(args, &fixture.project);
-        assert_eq!(
-            failed.outcome,
-            OperationOutcome::Failed {
-                code: Some(failed_code)
-            }
-        );
-        assert!(failed.stderr.contains(error), "{}", failed.stderr);
-        assert_eq!(project_snapshot(&fixture.watch), watch_before);
+    let failed = fixture.run(Operation::Check, 7);
+    failed.assert_tool_ran(&["run", "check"], &fixture.project);
+    assert_eq!(failed.outcome, OperationOutcome::Failed { code: Some(1) });
+    assert!(failed.stderr.contains("lute run check failed"));
 
-        // A failed worker must release the real shared mutation guard too.
-        fixture.start_lock().try_lock().unwrap();
-    }
+    let testez = fixture.run(Operation::Test, 0);
+    testez.assert_no_tool_ran();
+    assert_eq!(testez.outcome, OperationOutcome::Failed { code: Some(1) });
+    assert!(
+        testez
+            .stderr
+            .contains("Roblox Studio with TestEZ Companion")
+    );
+
+    assert_eq!(project_snapshot(&fixture.watch), watch_before);
+    fixture.start_lock().try_lock().unwrap();
 }
 
 #[test]
@@ -279,14 +271,23 @@ fn shared_dispatcher_refuses_a_held_watch_guard_and_recovers_after_release() {
             "{}",
             refused.stderr
         );
-        assert!(!refused.stdout.contains("fixture Lute stdout"));
-        assert!(!refused.stderr.contains("fixture Lute stderr"));
+        refused.assert_no_tool_ran();
         drop(held);
         assert_eq!(project_snapshot(&fixture.watch), watch_before);
 
         let passed = fixture.run(operation, 0);
-        passed.assert_tool_ran(args, &fixture.project);
-        assert_eq!(passed.outcome, OperationOutcome::Succeeded);
+        if matches!(operation, Operation::Test) {
+            passed.assert_no_tool_ran();
+            assert_eq!(passed.outcome, OperationOutcome::Failed { code: Some(1) });
+            assert!(
+                passed
+                    .stderr
+                    .contains("Roblox Studio with TestEZ Companion")
+            );
+        } else {
+            passed.assert_tool_ran(args, &fixture.project);
+            assert_eq!(passed.outcome, OperationOutcome::Succeeded);
+        }
         assert_eq!(project_snapshot(&fixture.watch), watch_before);
     }
 }

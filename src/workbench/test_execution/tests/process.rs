@@ -147,7 +147,12 @@ fn exact_arguments_and_runner_exit_survive_owned_processes() {
     f.mode("runner-failure");
     let result = f
         .client
-        .run_custom_tests(context, vec![], &Cancellation::default(), |_| {})
+        .run_custom_tests(
+            context,
+            vec!["tests".into()],
+            &Cancellation::default(),
+            |_| {},
+        )
         .unwrap();
     assert_eq!(
         (result.status, result.accepted, result.runner_exit),
@@ -162,7 +167,12 @@ fn stale_and_unavailable_requests_are_not_accepted() {
     fs::write(f.project.join("rokit.toml"), "[tools]\n").unwrap();
     let result = f
         .client
-        .run_custom_tests(context.clone(), vec![], &Cancellation::default(), |_| {})
+        .run_custom_tests(
+            context.clone(),
+            vec!["tests".into()],
+            &Cancellation::default(),
+            |_| {},
+        )
         .unwrap();
     assert_eq!(
         (result.status, result.accepted, result.effects),
@@ -173,7 +183,12 @@ fn stale_and_unavailable_requests_are_not_accepted() {
     assert!(f.client.test_arguments_support().is_err());
     let result = f
         .client
-        .run_custom_tests(context, vec![], &Cancellation::default(), |_| {})
+        .run_custom_tests(
+            context,
+            vec!["tests".into()],
+            &Cancellation::default(),
+            |_| {},
+        )
         .unwrap();
     assert_eq!(result.accepted, Some(false));
 }
@@ -195,7 +210,7 @@ fn corrupt_reports_and_disagreeing_exit_never_prove_success() {
             .client
             .run_custom_tests(
                 context.clone(),
-                vec![],
+                vec!["tests".into()],
                 &Cancellation::default(),
                 move |event| capture.lock().unwrap().push(event),
             )
@@ -224,7 +239,7 @@ fn cancellation_waits_for_runner_descendants_and_pipe_drain() {
     let started = std::time::Instant::now();
     let result = f
         .client
-        .run_custom_tests(context, vec![], &cancellation, move |event| {
+        .run_custom_tests(context, vec!["tests".into()], &cancellation, move |event| {
             if format!("{event:?}").contains("cancel-ready") {
                 cancel.cancel();
             }
@@ -246,7 +261,12 @@ fn normal_completion_reaps_descendants_before_returning() {
     let started = std::time::Instant::now();
     let result = f
         .client
-        .run_custom_tests(context, vec![], &Cancellation::default(), |_| {})
+        .run_custom_tests(
+            context,
+            vec!["tests".into()],
+            &Cancellation::default(),
+            |_| {},
+        )
         .unwrap();
     assert_eq!(result.status, Status::Succeeded);
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
@@ -278,7 +298,12 @@ fn competing_run_is_refused_without_acceptance() {
         .unwrap();
     let result = f
         .client
-        .run_custom_tests(context, vec![], &Cancellation::default(), |_| {})
+        .run_custom_tests(
+            context,
+            vec!["tests".into()],
+            &Cancellation::default(),
+            |_| {},
+        )
         .unwrap();
     assert_eq!(
         (result.accepted, result.effects),
@@ -309,7 +334,7 @@ fn cancelling_stalled_support_probe_reaps_children_and_releases_guard() {
     let started = std::time::Instant::now();
     let result = f
         .client
-        .run_custom_tests(context, vec![], &cancellation, |_| {})
+        .run_custom_tests(context, vec!["tests".into()], &cancellation, |_| {})
         .unwrap();
     trigger.join().unwrap();
     assert_eq!(
@@ -342,12 +367,17 @@ fn spawn_refusal_returns_a_completion_even_without_finished_event() {
     let captured = events.clone();
     let result = f
         .client
-        .run_custom_tests(context, vec![], &Cancellation::default(), move |event| {
-            if matches!(event, OperationEvent::Started) {
-                fs::remove_file(&worker).unwrap();
-            }
-            captured.lock().unwrap().push(event);
-        })
+        .run_custom_tests(
+            context,
+            vec!["tests".into()],
+            &Cancellation::default(),
+            move |event| {
+                if matches!(event, OperationEvent::Started) {
+                    fs::remove_file(&worker).unwrap();
+                }
+                captured.lock().unwrap().push(event);
+            },
+        )
         .unwrap();
     assert_eq!(
         (result.status, result.accepted, result.effects),

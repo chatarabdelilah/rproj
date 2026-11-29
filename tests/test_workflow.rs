@@ -94,9 +94,14 @@ fn testing_reuses_complete_packages_and_recovers_missing_packages() {
                 fs::remove_dir(package.join("_Index")).unwrap();
             }
 
+            let arguments: &[&str] = if runner == "testez" {
+                &["test", "--", "tests"]
+            } else {
+                &["test"]
+            };
             for _ in 0..2 {
                 let output = Command::new(env!("CARGO_BIN_EXE_rproj"))
-                    .arg("test")
+                    .args(arguments)
                     .current_dir(project.path())
                     .env("PATH", &path)
                     .env("RPROJ_NO_LOG", "1")
@@ -138,6 +143,29 @@ fn testing_reuses_complete_packages_and_recovers_missing_packages() {
             }
         }
     }
+}
+
+#[test]
+fn default_testez_reports_studio_guidance_without_running_a_tool() {
+    let (_tools, path) = fixture_tools();
+    let project = tempfile::tempdir().unwrap();
+    fs::write(
+        project.path().join("rproj.toml"),
+        "mode='expert'\npackage_workflow='none'\n[capabilities]\ntest='testez'\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_rproj"))
+        .arg("test")
+        .current_dir(project.path())
+        .env("PATH", path)
+        .env("RPROJ_NO_LOG", "1")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Roblox Studio with TestEZ Companion")
+    );
+    assert!(!project.path().join("tool-calls.txt").exists());
 }
 
 #[test]

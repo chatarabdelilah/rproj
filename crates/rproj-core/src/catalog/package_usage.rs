@@ -120,7 +120,7 @@ pub fn find(key: &str) -> Option<Guide> {
             "tests/shared/example.spec.luau ModuleScript; Testing = TestEZ.",
             &[],
             "return function()\n    describe(\"addition\", function()\n        it(\"adds two numbers\", function()\n            expect(2 + 3).to.equal(5)\n        end)\n    end)\nend",
-            "Run rproj test from the project directory. These globals are supplied by TestEZ, not by Jest.",
+            "TestEZ supplies the describe, it, and expect globals when it runs these specs in Studio.",
         ),
         "jest" | "jest-globals" => (
             "Run explicit-import specs in Roblox Studio or Open Cloud CI.",

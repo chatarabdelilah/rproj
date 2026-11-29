@@ -348,8 +348,7 @@ mod tests {
         );
     }
 
-    /// A starter spec that doesn't parse as a TestEZ module would fail the
-    /// first `lute test` on a brand new project.
+    /// TestEZ Companion discovers these module specs in Roblox Studio.
     #[test]
     fn starter_specs_use_the_testez_shape() {
         let spec = starter_spec("shared");
