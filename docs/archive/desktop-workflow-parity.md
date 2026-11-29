@@ -1,5 +1,7 @@
 # Desktop workflow parity
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Current audit: November 10, 2026, main `c5c4f87`; tool setup status updated November 18.
 Published version remains 0.22.0.
 This inventory distinguishes a working desktop slice from replacement of the

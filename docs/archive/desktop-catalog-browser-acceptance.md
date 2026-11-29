@@ -1,5 +1,7 @@
 # Catalog browser wireframe acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The owner approved the [proposal](desktop-catalog-browser-design.md) on November 7.
 The [source](../prototypes/catalog-browser.html) is a standalone conversation
 fragment. Native implementation and rendering acceptance are not implied.

@@ -1,5 +1,7 @@
 # Native Saved Setups design
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved design scope October 27, 2026, against clean main `d035610`.
 Deliver a separate Soft conversation prototype, not native controls.
 Review-first editing, Use in New Project, resolving same-setup edits before reuse,

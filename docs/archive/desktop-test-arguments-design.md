@@ -1,5 +1,7 @@
 # Custom test arguments design
 
+**Status as of November 29, 2026.** This is a historical delivery record. The [0.25.0 release](../releases/release-notes-0.25.0.md) supersedes its default TestEZ behavior, and the [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 18, 2026 against main `f942937`: a separate Soft proposal
 for Checks → Run with arguments. Default Run tests stays unchanged. Exact
 argument rows and the invocation preview form the review; Run needs no second

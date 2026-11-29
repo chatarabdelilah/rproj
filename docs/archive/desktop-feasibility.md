@@ -1,5 +1,7 @@
 # Desktop feasibility and first window
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The first desktop window serves an existing project: inspect its actual packages
 and tools, control Watch, and run configured checks. It does not create or edit
 project configuration merely by opening a folder.

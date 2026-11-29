@@ -1,5 +1,7 @@
 # Configure Tools proposal acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 October 19, 2026. This records a conversation prototype, not native acceptance.
 The owner approved the [scope and behavior](desktop-tool-configuration-design.md):
 four existing targets, one captured target draft, Settings → Review, and waiting

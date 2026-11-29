@@ -1,5 +1,7 @@
 # Project update discovery
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The [interactive Soft wireframe](../prototypes/update-discovery.html) opens on a saved
 Skyline check. All project data, versions, timestamps, and release responses are
 illustrative. The design adds a single project Updates view reached from Dependencies

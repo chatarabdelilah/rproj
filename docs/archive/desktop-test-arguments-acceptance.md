@@ -1,5 +1,7 @@
 # Custom test arguments wireframe acceptance
 
+**Status as of November 29, 2026.** This is a historical delivery record. The [0.25.0 release](../releases/release-notes-0.25.0.md) supersedes its default TestEZ behavior, and the [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The owner approved the [design scope](desktop-test-arguments-design.md) on
 November 18, 2026 against main `f942937`. The separate
 [Soft proposal](../prototypes/test-arguments.html) uses sample data and simulated

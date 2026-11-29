@@ -1,5 +1,7 @@
 # Projects browser wireframe acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The [design](desktop-projects-browser-design.md) is ready for owner review.
 The conversation fragment and [reviewable source](../prototypes/projects-browser.html)
 are byte-identical. The seven earlier conversation fragments retained their

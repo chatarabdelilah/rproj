@@ -1,5 +1,7 @@
 # Project Template proposal acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 October 29, 2026. This records the separate conversation prototype described in
 [the design](desktop-project-template-design.md), not native implementation or
 real-window acceptance. Owner review of this specific proposal is pending.

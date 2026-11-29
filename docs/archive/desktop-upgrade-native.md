@@ -1,5 +1,7 @@
 # Native Upgrade review
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The approved Soft workbench offers **Review configuration changes…** on Overview,
 identified as `rproj upgrade`. It uses the matching private worker and shared
 checked executor. Opening/reviewing makes no project changes; package/tool

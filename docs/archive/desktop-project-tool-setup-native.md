@@ -1,5 +1,7 @@
 # Native Project Tool Setup implementation
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 17, 2026 against clean main `bd1782a`. Published version
 remains 0.22.0. The approved Soft design is Tool → Review → Results, one
 captured project/tool per review, with wait-for-completion closing.

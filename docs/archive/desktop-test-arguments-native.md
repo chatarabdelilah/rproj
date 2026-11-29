@@ -1,5 +1,7 @@
 # Native custom test arguments
 
+**Status as of November 29, 2026.** This is a historical delivery record. The [0.25.0 release](../releases/release-notes-0.25.0.md) supersedes its default TestEZ behavior, and the [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved November 18, 2026 against clean main `c17eca8`. The owner accepted the
 [Soft design](desktop-test-arguments-design.md) and selected cancellation-and-close
 protection for both default and custom Test. Checks remains unchanged.

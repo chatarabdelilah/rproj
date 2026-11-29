@@ -1,5 +1,7 @@
 # Project Tool Setup wireframe acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The owner approved the [design scope](desktop-project-tool-setup-design.md)
 against `0d3f6a6` on November 16, 2026. This separate
 [Soft proposal](../prototypes/project-tool-setup.html) uses labeled samples and

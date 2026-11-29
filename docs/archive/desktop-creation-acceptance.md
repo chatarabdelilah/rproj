@@ -1,5 +1,7 @@
 # Native guided New Project acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 October 16–17, 2026. Approved Soft flow: Project → Dependencies → Capabilities →
 Files → Review. This is the third delivery stage after shared composition
 ([PR #113](https://github.com/chatarabdelilah/rproj/pull/113)) and the owned

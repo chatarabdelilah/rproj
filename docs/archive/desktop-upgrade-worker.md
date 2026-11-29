@@ -1,5 +1,7 @@
 # Private Upgrade worker
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 The matching bundled CLI exposes private `upgrade-support`, `upgrade-context` and
 `upgrade-job` operations. Protocol version 1 is an internal desktop handoff, not
 a public command or a persisted project/preference format. Unsupported workers

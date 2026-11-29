@@ -1,5 +1,7 @@
 # Native composition acceptance
 
+**Status as of November 29, 2026.** This is a historical record. See the [current roadmap](../plan.md#current-state) for current status. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause.
+
 Approved October 17, 2026: Soft **Dependencies → Capabilities → Review**, additions
 only, shared terminal corrections and native controls with automated coverage.
 Native preview launches remain paused. This record makes no real-window,
