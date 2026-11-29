@@ -237,7 +237,7 @@ pub fn guide(id: &EntryId) -> Option<Guide> {
                 g.section("When useful", usage.when);
                 g.section("Where the code belongs", usage.context);
                 let requirements = if usage.imports.is_empty() {
-                    "Select Testing with TestEZ. These specs work across Wally and no-manager projects through rproj test; no direct package import is needed.".into()
+                    "Select Testing with TestEZ. Run the specs in Roblox Studio with TestEZ Companion in both Wally and no-manager projects. No direct package import is needed.".into()
                 } else {
                     format!(
                         "Select Wally and: {}. Examples use the catalog's default aliases; adapt them to your project's declarations. No-manager projects do not install packages.",

@@ -54,7 +54,7 @@ pub fn lookup(key: &str) -> Option<CatalogDetail> {
         );
         if guide.imports.is_empty() {
             placement = format!(
-                "{}\n\nSelect Testing with TestEZ. These specs work across Wally and no-manager projects through rproj test; no direct package import is needed.",
+                "{}\n\nSelect Testing with TestEZ. Run the specs in Roblox Studio with TestEZ Companion in both Wally and no-manager projects. No direct package import is needed.",
                 guide.context
             );
         } else {

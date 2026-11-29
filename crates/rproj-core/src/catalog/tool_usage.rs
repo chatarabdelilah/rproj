@@ -274,9 +274,12 @@ pub const USAGE: &[Usage] = &[
         key: "testez",
         what: "A test framework. You write files like `foo.spec.luau` describing what your code should do, and TestEZ runs them and reports which expectations held.",
         when: "Once you have logic worth protecting from future changes - data handling, gameplay rules, anything subtle.",
-        commands: &[("lute test", "Run tests outside Roblox, in CI and locally.")],
+        commands: &[(
+            "TestEZ Companion: Run tests in Studio",
+            "Run TestEZ specs from VS Code with the companion plugin in Roblox Studio.",
+        )],
         notes: &[
-            "Tests need a Roblox DataModel for anything touching Instances, which is what the TestEZ Companion plugin is for - it runs them inside Studio.",
+            "Lute runs its own test format. Use TestEZ Companion to run generated TestEZ specs in Studio.",
             "rproj sets selene's std to \"roblox+testez\" when you select it, so describe/it/expect aren't reported as undefined globals.",
             "Archived by Roblox in Sept 2024. Still the most widely used option, but it isn't gaining features.",
         ],

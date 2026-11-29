@@ -65,6 +65,11 @@ fn run_project(
     if !project.testing_is_compatible() {
         bail!("Jest Roblox requires the Wally dependency workflow");
     }
+    if runner == TestRunner::TestEz && arguments.is_empty() {
+        bail!(
+            "Run TestEZ specs in Roblox Studio with TestEZ Companion. For Lute-native tests, pass explicit arguments, such as `rproj test -- tests`."
+        );
+    }
 
     if project_dir.join("rokit.toml").exists() {
         toolchain::sync_installed_tools(project_dir)?;

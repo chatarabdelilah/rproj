@@ -232,13 +232,6 @@ fn wally_ci_steps(has_server_packages: bool, runner: Option<TestRunner>) -> Stri
 }
 
 /// The GitHub Actions workflow that runs the gate on every push and PR.
-///
-/// `lute test` rather than `lute run tests`: the latter needs a `tests`
-/// script to exist and hard-errors when it doesn't, which a freshly
-/// scaffolded project has no reason to have. `lute test` discovers
-/// `.test.luau`/`.spec.luau` files and exits 0 when there are none, so
-/// this workflow is green on a new project and still runs tests once
-/// there are some.
 pub fn ci_workflow(
     workflow: PackageWorkflow,
     has_server_packages: bool,
@@ -252,10 +245,7 @@ pub fn ci_workflow(
         PackageWorkflow::None => String::new(),
     };
     let tests = match runner {
-        None => String::new(),
-        Some(TestRunner::TestEz) => {
-            "\n      - name: Run tests\n        run: lute test\n".to_string()
-        }
+        None | Some(TestRunner::TestEz) => String::new(),
         Some(TestRunner::JestRoblox) if backend == crate::graph::JestBackend::Studio => String::new(),
         Some(TestRunner::JestRoblox) => r#"
       # In repository Settings > Secrets and variables > Actions, set secret
@@ -556,10 +546,8 @@ mod tests {
         }
     }
 
-    /// CI must run the tools it installs, and `lute run tests` hard-errors
-    /// without a tests script - `lute test` exits 0 when none are found.
     #[test]
-    fn ci_workflow_runs_the_gate_and_tolerates_no_tests() {
+    fn testez_ci_runs_quality_checks_without_claiming_to_run_studio_tests() {
         for &workflow in PackageWorkflow::ALL {
             let ci = ci_workflow(
                 workflow,
@@ -568,8 +556,7 @@ mod tests {
                 crate::graph::JestBackend::OpenCloud,
             );
             assert!(ci.contains("lute run check"));
-            assert!(ci.contains("lute test"));
-            assert!(!ci.contains("lute run tests"));
+            assert!(!ci.contains("Run tests"), "{ci}");
             assert!(!ci.contains("submodules:"), "{ci}");
         }
     }
