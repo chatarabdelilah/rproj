@@ -73,6 +73,9 @@ fn locate(sibling: PathBuf) -> Result<PathBuf> {
     if sibling.is_file() {
         return Ok(sibling);
     }
+    if let Some(launcher) = rproj_core::managed_install::desktop_launcher() {
+        return Ok(launcher);
+    }
     let preferences = DesktopState::load(&DesktopState::path()?)?;
     if let Some(path) = preferences
         .desktop_executable
@@ -81,6 +84,6 @@ fn locate(sibling: PathBuf) -> Result<PathBuf> {
         return Ok(path);
     }
     bail!(
-        "rproj desktop is not installed. Extract the Windows portable archive and run rproj-desktop.exe once, or keep it beside rproj.exe. Cargo installation supplies the CLI; it does not download the desktop."
+        "rproj desktop is not installed. Get the Windows installer from https://github.com/chatarabdelilah/rproj/releases. For a portable installation, keep both executables together. Cargo installation supplies the CLI only."
     )
 }

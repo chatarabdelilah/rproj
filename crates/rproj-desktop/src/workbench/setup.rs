@@ -91,6 +91,10 @@ impl Default for SetupSession {
     }
 }
 impl SetupSession {
+    pub(super) fn has_unsaved_changes(&self) -> bool {
+        self.dirty() && self.result.is_none()
+    }
+
     fn dirty(&self) -> bool {
         self.selection.as_ref().is_some_and(|selection| {
             self.context

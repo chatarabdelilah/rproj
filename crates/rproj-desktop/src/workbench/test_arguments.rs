@@ -146,7 +146,7 @@ impl Session {
     fn values(&self) -> Result<Vec<String>, String> {
         self.rows.iter().map(Row::value).collect()
     }
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.values().map_or(true, |values| values != self.baseline)
     }
     fn ready(&self) -> Result<(TestContext, Vec<String>), String> {

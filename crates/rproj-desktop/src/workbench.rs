@@ -9,6 +9,8 @@ mod project_template;
 mod project_tool;
 mod projects;
 mod saved_setups;
+#[cfg(windows)]
+mod self_update;
 mod settings;
 mod setup;
 mod source_copy;
@@ -186,6 +188,8 @@ impl Section {
 }
 
 enum Event {
+    #[cfg(windows)]
+    DesktopUpdate(self_update::Message),
     ReviewedUpdateSupport(u64, Result<(), String>),
     ReviewedUpdateFinished(
         u64,
@@ -449,6 +453,8 @@ impl Activity {
 }
 
 pub struct Workbench {
+    #[cfg(windows)]
+    desktop_update: self_update::State,
     test_args: test_arguments::Session,
     test_args_inputs: test_arguments::Inputs,
     test_args_focus: FocusHandle,
@@ -615,6 +621,8 @@ impl Workbench {
             .err()
             .map(|e| format!("Bundled package guidance is unavailable: {e:#}"));
         let mut view = Self {
+            #[cfg(windows)]
+            desktop_update: self_update::State::default(),
             test_args: test_arguments::Session::default(),
             test_args_inputs: test_arguments::Inputs::default(),
             test_args_focus: cx.focus_handle(),
@@ -713,6 +721,8 @@ impl Workbench {
         if let Some(path) = initial {
             view.open_project(path, cx);
         }
+        #[cfg(all(windows, not(test)))]
+        view.check_desktop_update(true, cx);
         view
     }
 
@@ -1054,6 +1064,8 @@ impl Workbench {
                     }
                 }
                 Event::Inspected(_, _) => continue,
+                #[cfg(windows)]
+                Event::DesktopUpdate(message) => self.desktop_update.receive(message),
                 Event::Status(status) => {
                     self.querying_status = false;
                     if self

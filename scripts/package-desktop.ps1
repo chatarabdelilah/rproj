@@ -3,7 +3,9 @@
 param(
     [string]$Toolchain = '1.99.0',
     [ValidateSet('x86_64-pc-windows-msvc')]
-    [string]$Target = 'x86_64-pc-windows-msvc'
+    [string]$Target = 'x86_64-pc-windows-msvc',
+    [switch]$SignedInstaller,
+    [string]$SigningCertificateThumbprint
 )
 
 $ErrorActionPreference = 'Stop'
@@ -43,6 +45,13 @@ $buildFlags = if ($previousEncodedFlags) {
 $env:CARGO_ENCODED_RUSTFLAGS = ($buildFlags.TrimEnd([char]31) + [char]31 + '-C' + [char]31 + 'target-feature=+crt-static').TrimStart([char]31)
 Push-Location -LiteralPath $repository
 try {
+    if ($SignedInstaller) {
+        if (!$SigningCertificateThumbprint -or $env:RPROJ_WINDOWS_PUBLISHER_PINS -notmatch '^[a-fA-F0-9]{64}(,[a-fA-F0-9]{64})*$') {
+            throw 'A signing certificate thumbprint and RPROJ_WINDOWS_PUBLISHER_PINS (comma-separated SHA-256 certificate hashes) are required.'
+        }
+        $changes = & git status --porcelain
+        if ($LASTEXITCODE -ne 0 -or $changes) { throw 'A signed installer requires a clean source checkout.' }
+    }
     & cargo "+$Toolchain" build --locked --release --target $Target -p rproj -p rproj-desktop
     if ($LASTEXITCODE -ne 0) { throw 'Desktop/CLI release build failed.' }
     $metadataText = & cargo "+$Toolchain" metadata --locked --format-version 1 --filter-platform $Target
@@ -151,6 +160,11 @@ try {
     }
     Write-Host "Portable archive: $archive"
     Write-Host 'Packaged version and inspection smoke checks passed; real-window acceptance is recorded separately.'
+    if ($SignedInstaller) {
+        & (Join-Path $PSScriptRoot 'build-windows-installer.ps1') -Bundle $bundle -Version $version `
+            -Toolchain $Toolchain -Target $Target -OutputDirectory $distribution `
+            -SigningCertificateThumbprint $SigningCertificateThumbprint
+    }
 } finally {
     Pop-Location
     $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedFlags

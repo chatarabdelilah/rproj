@@ -107,7 +107,7 @@ fn path(source: &CapturedSetup) -> PathBuf {
     source.root.join(format!("{}.toml", source.name))
 }
 impl SavedSession {
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.draft.as_ref().is_some_and(|d| d.draft.dirty())
     }
     fn name(&self) -> String {

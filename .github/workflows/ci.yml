@@ -160,6 +160,8 @@ jobs:
         run: cargo +1.99.0 test --locked -p rproj-desktop
       - name: Desktop Clippy
         run: cargo +1.99.0 clippy --locked -p rproj-desktop --all-targets -- -D warnings
+      - name: Test managed Windows activation
+        run: ./scripts/test-windows-install.ps1 -Toolchain '1.99.0'
       - name: Verify dependency notice preservation
         shell: pwsh
         run: |
