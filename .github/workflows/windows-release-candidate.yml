@@ -85,6 +85,15 @@ jobs:
           $output = Join-Path $env:RPROJ_CANDIDATE_ROOT 'output'
           ./scripts/build-windows-installer.ps1 -Draft -Bundle $env:RPROJ_CANDIDATE_BUNDLE -Version $env:RPROJ_CANDIDATE_VERSION `
             -Toolchain '1.99.0' -Target 'x86_64-pc-windows-msvc' -OutputDirectory $output
+          $name = "rproj-${env:RPROJ_CANDIDATE_VERSION}-windows-x86_64-unsigned-candidate.exe"
+          $installer = Join-Path $output $name
+          if (!(Test-Path -LiteralPath $installer -PathType Leaf) -or (Get-Item -LiteralPath $installer).Length -eq 0) {
+            throw 'The candidate build did not produce the expected installer.'
+          }
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath ($installer + '.sha256') -Raw).Trim() -cne "$hash  $name") {
+            throw 'The unsigned candidate installer checksum does not match.'
+          }
       - name: Preserve candidate artifacts
         uses: actions/upload-artifact@v7
         with:
