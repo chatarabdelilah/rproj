@@ -192,7 +192,7 @@ fn run_owned_template(
                 .stderr(Stdio::piped());
         });
         command.wrap(JobObject).wrap(CreationFlags(
-            windows::Win32::System::Threading::CREATE_NO_WINDOW,
+            windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
         ));
         let mut child = command
             .spawn()

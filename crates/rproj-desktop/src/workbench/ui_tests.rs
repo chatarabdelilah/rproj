@@ -572,6 +572,42 @@ fn switcher_folder_cancel_and_close_preserve_focus_and_watch(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn copy_activity_output_uses_the_current_search(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.operations.expanded = true;
+            this.activity.set_origin(Some("fixture · Check".into()));
+            this.activity.append("Warning first\nunrelated output");
+            this.activity.append_stream(true, "warning still streaming");
+            cx.notify();
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("copy-output", cx);
+        view.update(cx, |this, cx| {
+            this.filter
+                .update(cx, |input, cx| input.set_value("WARNING", window, cx));
+        });
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "[fixture · Check] Warning first\n[fixture · Check] unrelated output\n[fixture · Check] [stderr] warning still streaming"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("copy-output", cx);
+    })
+    .unwrap();
+    assert_eq!(
+        cx.read_from_clipboard().unwrap().text().unwrap(),
+        "[fixture · Check] Warning first\n[fixture · Check] [stderr] warning still streaming"
+    );
+}
+
+#[gpui_kit::test]
 fn minimum_activity_height_contains_long_failure_and_watch_text(cx: &mut TestAppContext) {
     let (project, handle, view) = fixture(cx);
     let origin = project

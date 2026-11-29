@@ -776,7 +776,7 @@ fn supervisor(root: &Path, project: &Path, nonce: String) -> Result<()> {
             command.arg(INTERNAL).arg("engine").arg(root).arg(project).env(NONCE, &snapshot.nonce)
                 .env(ENGINE_TOKEN, &engine_token).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         });
-        command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(windows::Win32::System::Threading::CREATE_NO_WINDOW));
+        command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0));
         let mut child = command.spawn().context("could not start the owned Watch engine")?;
         let mut input = child.stdin().take().context("missing engine control input")?;
         let mut stdout = Some(tokio::spawn(drain(child.stdout().take().context("missing engine output")?, log.clone())));
