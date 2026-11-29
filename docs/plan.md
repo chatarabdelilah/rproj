@@ -1,6 +1,6 @@
 # rproj - Release Roadmap
 
-Updated November 28, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
+Updated November 29, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
 
 ## Direction
 
@@ -21,6 +21,11 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 - A library dependency must serve an approved feature. Availability alone is not a reason to embed a tool.
 
 ## Current State
+
+**0.25.0 alpha candidate.** Default TestEZ runs give Studio guidance.
+Generated TestEZ CI runs the quality gate. On Windows, TestEZ Companion
+passed all three starter specs in Studio, and the desktop passed a
+separate explicit Lute-native case. [Candidate notes](releases/release-notes-0.25.0.md).
 
 **0.24.1 is the published CLI and core alpha.** The patch collects the Rokit tool setup and
 desktop Activity fixes. Windows acceptance covered reviewed updates, scoped

@@ -1,5 +1,9 @@
 # Releasing rproj
 
+**0.25.0 is the next public alpha candidate.** The minor version reflects the
+change to default TestEZ runs and generated CI. See the
+[candidate notes](releases/release-notes-0.25.0.md).
+
 The published baseline is **0.24.1, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `a9cedf3a46d9863a777bde54097aa3868f931e3d`. The annotated tag and
