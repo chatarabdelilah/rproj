@@ -1,10 +1,16 @@
 # rproj
 
-rproj is a guided Windows CLI that sets up your Roblox development tools and creates Luau projects with the dependencies, checks, and assets you choose.
+rproj sets up Roblox development tools and helps you create and maintain Luau projects on Windows through a desktop workbench and direct terminal commands.
+
+## Install
+
+Install the CLI with Rust and Cargo:
 
 ```powershell
 cargo install rproj
 ```
+
+For the desktop workbench, [download the portable Windows bundle](#portable-cli-and-desktop-for-x64-windows), extract it, and run `.\rproj.exe app` from the extracted folder.
 
 ## Quickstart
 
@@ -28,13 +34,13 @@ New Project guides you through setup and shows the destination before creation. 
 
 ## Other installation options
 
-### Portable CLI for a fresh x64 Windows PC
+### Portable CLI and desktop for x64 Windows
 
 Use the development archive when copying the CLI to a machine without the Visual C++ Redistributable. Its `rproj.exe` includes the MSVC runtime through static linking.
 
 1. Sign in to GitHub and open a recent successful `main` run in [CI](https://github.com/chatarabdelilah/rproj/actions/workflows/ci.yml?query=branch%3Amain). Under **Artifacts**, download **rproj-desktop-windows-x86_64**.
-2. Extract the downloaded ZIP, then extract the portable ZIP inside it. Copy **`rproj.exe`** from the inner archive to the target PC. The separate `rproj-desktop.exe` is the GUI.
-3. Open PowerShell in the folder containing the copied CLI and run `.\rproj.exe --version`. To start Machine Setup, run `.\rproj.exe setup`.
+2. Extract the downloaded ZIP, then extract the portable ZIP inside it. Keep **`rproj.exe`** and **`rproj-desktop.exe`** together to use the desktop. For CLI-only use, copy **`rproj.exe`** to the target PC.
+3. Open PowerShell in the folder containing the copied CLI and run `.\rproj.exe --version`. Run `.\rproj.exe app` for the workbench or `.\rproj.exe setup` for terminal Machine Setup.
 
 ### Install from source
 
@@ -89,6 +95,7 @@ Use `rproj info` to browse the complete current catalog and `rproj info <key>` t
 | Command | Purpose |
 | --- | --- |
 | `rproj` | Print the command overview |
+| `rproj app [path]` | Open the desktop workbench, optionally at a project directory |
 | `rproj new <name>` | Set up the machine when needed and create a project |
 | `rproj setup` | Review or change machine-level tools |
 | `rproj setup <tool>` | Set up one supported tool for the current project |
@@ -98,9 +105,9 @@ Use `rproj info` to browse the complete current catalog and `rproj info <key>` t
 | `rproj watch` | Restore dependencies and start the Rojo development loop |
 | `rproj watch start` | Start persistent background sourcemap Watch on Windows |
 | `rproj watch status / logs / stop` | Inspect or stop the single background Watch from any directory |
-| `rproj test [args]` | Restore dependencies and run the selected test runner; pass remaining arguments through |
+| `rproj test [args]` | Run configured Jest tests, get Studio guidance for default TestEZ, or pass explicit arguments to Lute |
 | `rproj copy` | Copy source files with path headers |
-| `rproj info [key]` | Open the TUI Catalog or print one entry when a key is supplied |
+| `rproj info [key]` | Print the catalog or one named entry |
 | `rproj --verbose ...` | Include commands and captured subprocess output |
 
 ### Project inspection, updates, and Watch
@@ -198,7 +205,7 @@ my-first-game/
 
 Testing is optional. Wally projects can choose either **Jest Roblox** or **TestEZ**; dependency-free projects use TestEZ because Jest Roblox is distributed as Wally development packages. The choice is written explicitly to `rproj.toml`, and `rproj upgrade` never migrates one runner to the other.
 
-Run the selected runner through:
+For a Jest Roblox project, run:
 
 ```powershell
 rproj test
@@ -238,10 +245,8 @@ Required source mounts and the DataModel root are protected. Rojo validates the 
 
 ### Diagnostic logs
 
-rproj writes a local `.txt` log for each run except `--help` and `--version`. Direct commands print its path
-on stderr when finished; Home shows the full path with failures and stays quiet
-after ordinary navigation or cancellation. Attach that file when reporting a problem, after checking
-it for private paths or names. Logs include choices, steps, and errors, but omit
+Commands that start a diagnostic session write a local `.txt` log and print its path
+on stderr. Review the file for private paths or names before sharing it. Logs include choices, steps, and errors, but omit
 credentials-related fields, raw keystrokes, source/clipboard contents, and raw
 external-tool output. Nothing is uploaded automatically.
 
