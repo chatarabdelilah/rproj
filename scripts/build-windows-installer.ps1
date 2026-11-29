@@ -34,7 +34,9 @@ function Sign-Executable([string]$Executable) {
     if ($LASTEXITCODE -ne 0) { throw "Signing failed: $Executable" }
     $signature = Get-AuthenticodeSignature -LiteralPath $Executable
     if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate) { throw "Windows signature verification failed: $Executable" }
-    $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($signature.SignerCertificate.RawData))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $pin = [BitConverter]::ToString($sha.ComputeHash($signature.SignerCertificate.RawData)).Replace('-', '') }
+    finally { $sha.Dispose() }
     if ($pinList -notcontains $pin) { throw 'The signing certificate is absent from the embedded publisher pins.' }
 }
 

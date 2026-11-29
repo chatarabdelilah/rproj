@@ -12,10 +12,17 @@ try {
     @'
 fn main() {
     let path = std::env::current_exe().unwrap().with_file_name("version.txt");
-    let version = std::fs::read_to_string(path).unwrap();
+    let version = std::fs::read_to_string(&path).unwrap();
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     if args == ["--self-check"] {
         println!(r#"{{"desktop_version":"{version}","matching_cli":true}}"#);
+    } else if args == ["hold"] {
+        std::fs::write(path.with_file_name("started"), "").unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !path.with_file_name("release").exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(path.with_file_name("release").exists());
     } else {
         println!("{version}:{}", args.join("|"));
         std::process::exit(23);
@@ -66,7 +73,19 @@ fn main() {
     if ([IO.File]::ReadAllText($active) -cne $before) { throw 'Failed self-check replaced the active bundle.' }
     $lock = [IO.File]::Open((Join-Path $root 'install.lock'), 'Open', 'ReadWrite', 'None')
     try { Invoke-Activation $b '0.26.0' $false } finally { $lock.Dispose() }
-    Invoke-Activation $b '0.26.0' $true
+    $oldBundle = Join-Path $root "versions/$before"
+    $running = Start-Process -FilePath $cli -ArgumentList 'hold' -WindowStyle Hidden -PassThru
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (!(Test-Path -LiteralPath (Join-Path $oldBundle 'started')) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 25 }
+        if (!(Test-Path -LiteralPath (Join-Path $oldBundle 'started'))) { throw 'A did not start its CLI worker.' }
+        Invoke-Activation $b '0.26.0' $true
+        if ($running.HasExited) { throw 'Activation interrupted the existing CLI process.' }
+    } finally {
+        [IO.File]::WriteAllText((Join-Path $oldBundle 'release'), '')
+        if (!$running.WaitForExit(16000)) { throw 'The fixture CLI did not exit.' }
+        $running.Dispose()
+    }
     Invoke-Activation $a '0.25.0' $false
     $output = & $cli 'test'
     if ($LASTEXITCODE -ne 23 -or $output -cne '0.26.0:test') { throw 'CLI did not activate B.' }
@@ -80,7 +99,9 @@ fn main() {
     $bytes = [byte[]](1,2,3,4)
     $signature = @{Status='Valid'; TimeStamperCertificate=$true; SignerCertificate=@{RawData=$bytes}}
     $metadata = @{ProductName='rproj  '; ProductVersion='0.26.0  '}
-    $pin = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $pin = [BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-', '') }
+    finally { $sha.Dispose() }
     Confirm-InstallerIdentity $signature $metadata $pin '0.26.0'
     foreach ($test in @(
         @{Pins='wrong'; Version='0.26.0'; Error='publisher'},
