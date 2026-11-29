@@ -33,13 +33,20 @@ matched their registry checksums and recorded clean commit
 [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.23.1)
 point to that commit. See the [release notes](releases/release-notes-0.23.1.md).
 
-Every public version must use the same version number in `Cargo.toml`, `Cargo.lock`, the Git tag, the crates.io package, and the GitHub release.
+The previous published baseline was **0.23.0, public alpha**, at
+`40b903dd446edeb52b4e565800135812beabdf45`. Both crates.io archives matched
+the registry checksums and recorded that clean Git commit. The annotated tag
+and [GitHub alpha prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.23.0)
+point to the same release. Public distribution covers the Cargo CLI and core library.
+The desktop workspace version tracks the CLI for matching worker builds.
+At that release, the portable desktop ZIP was a CI artifact and native host
+acceptance was paused. The owner lifted the pause on November 23, 2026. See the [release notes](releases/release-notes-0.23.0.md).
 
-The previous published baseline was **v0.22.0, public alpha**, at
+The previous published baseline was **0.22.0, public alpha**, at
 `9dfc1a4cc7f13ac94839b84d601adc72bf00c927`. Owner publication, the official
 archive checksum and clean Git identity, annotated tag and
 [GitHub alpha release](https://github.com/chatarabdelilah/rproj/releases/tag/v0.22.0)
-are verified. Cargo manifest and root lockfile identify 0.22.0. See
+are verified. The tagged Cargo manifest and root lockfile identify 0.22.0. See
 [published notes](releases/release-notes-0.22.0.md), [audit evidence](archive/release-audit.md),
 and [release PR #104](https://github.com/chatarabdelilah/rproj/pull/104).
 
@@ -54,14 +61,7 @@ reviews and all four final-head/merged-main CI jobs passed before publication.
 The release branches were verified and removed. Existing shipped tags remain
 unchanged.
 
-The preceding release was **v0.23.0, public alpha**, at
-`40b903dd446edeb52b4e565800135812beabdf45`. Both crates.io archives matched
-the registry checksums and recorded that clean Git commit. The annotated tag
-and [GitHub alpha prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.23.0)
-point to the same release. Public distribution covers the Cargo CLI and core library.
-The desktop workspace version tracks the CLI for matching worker builds.
-The portable desktop ZIP remains a CI artifact while native host acceptance
-is paused. See the [release notes](releases/release-notes-0.23.0.md).
+Every public version must use the same version number in `Cargo.toml`, `Cargo.lock`, the Git tag, the crates.io package, and the GitHub release.
 
 The agent owns preparation, CI and CodeRabbit follow-through, merging, post-merge verification, merged-branch cleanup, and tag/GitHub release alignment after publication. The repository owner alone runs `cargo publish --locked`.
 

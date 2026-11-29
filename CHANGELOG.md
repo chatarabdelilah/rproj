@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.25.0
+
+Default TestEZ runs give Roblox Studio guidance. Explicit arguments still run Lute-native tests, and generated TestEZ CI runs the quality gate. [Release notes](docs/releases/release-notes-0.25.0.md).
+
+## 0.24.1
+
+Project Tool Setup uses qualified Rokit sources, and desktop Activity displays plain worker output. [Release notes](docs/releases/release-notes-0.24.1.md).
+
+## 0.24.0
+
+The Windows desktop workbench replaces the terminal hub. Direct commands remain available, and bare `rproj` prints usage. [Release notes](docs/releases/release-notes-0.24.0.md).
+
+## 0.23.2
+
+New Project checks prerequisites before claiming the destination, and Wally composition restores empty mounts before generating the Rojo sourcemap. [Release notes](docs/releases/release-notes-0.23.2.md).
+
 ## 0.23.1
 
 Windows x64 Machine Setup installs a verified prebuilt Rokit and explains how to recover when the Visual C++ runtime is missing. [Release notes](docs/releases/release-notes-0.23.1.md).
