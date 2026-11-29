@@ -1,12 +1,13 @@
 #Requires -Version 7.0
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Signed')]
 param(
     [Parameter(Mandatory)][string]$Bundle,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][string]$Toolchain,
     [Parameter(Mandatory)][ValidateSet('x86_64-pc-windows-msvc')][string]$Target,
     [Parameter(Mandatory)][string]$OutputDirectory,
-    [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningCertificateThumbprint
+    [Parameter(Mandatory, ParameterSetName = 'Signed')][ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningCertificateThumbprint,
+    [Parameter(Mandatory, ParameterSetName = 'Draft')][switch]$Draft
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,16 +16,18 @@ $OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 $compiler = if ($iscc) { $iscc.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 6 is required. Put ISCC.exe on PATH or install it in its default location.' }
-$signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
-$signer = if ($signTool) { $signTool.Source } else {
-    $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-    Get-ChildItem -LiteralPath $kit -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending |
-        ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' } |
-        Where-Object { Test-Path -LiteralPath $_ } |
-        Select-Object -First 1
+if (!$Draft) {
+    $signTool = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    $signer = if ($signTool) { $signTool.Source } else {
+        $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+        Get-ChildItem -LiteralPath $kit -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64/signtool.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ } |
+            Select-Object -First 1
+    }
+    if (!$signer) { throw 'Windows SDK SignTool is required.' }
 }
-if (!$signer) { throw 'Windows SDK SignTool is required.' }
 $pinList = @($env:RPROJ_WINDOWS_PUBLISHER_PINS -split ',')
 $metadata = Get-Content -LiteralPath (Join-Path $Bundle 'build.json') -Raw | ConvertFrom-Json
 if ($metadata.source_dirty -or $metadata.version -cne $Version -or $metadata.target -cne $Target) {
@@ -50,29 +53,30 @@ New-Item -ItemType Directory -Path $work, $launchers, $compiled | Out-Null
 Copy-Item -LiteralPath $Bundle -Destination $payload -Recurse
 foreach ($name in @('rproj.exe', 'rproj-desktop.exe')) {
     $executable = Join-Path $payload $name
-    Sign-Executable $executable
+    if (!$Draft) { Sign-Executable $executable }
     ($metadata.binaries | Where-Object name -CEQ $name).sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
     $launcher = Join-Path $launchers $name
     $config = if ($name -eq 'rproj-desktop.exe') { @('--cfg', 'desktop_launcher') } else { @() }
     & rustc "+$Toolchain" --edition=2024 --target $Target -C 'target-feature=+crt-static' -C opt-level=2 @config (Join-Path $PSScriptRoot 'windows-launcher.rs') -o $launcher
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed: $name" }
-    Sign-Executable $launcher
+    if (!$Draft) { Sign-Executable $launcher }
 }
-$metadata.distribution_status = 'signed_windows_installer'
+$metadata.distribution_status = if ($Draft) { 'unsigned_windows_installer' } else { 'signed_windows_installer' }
 $metadata | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $payload 'build.json') -Encoding utf8
-& $compiler "/DVersion=$Version" "/DBundleDir=$payload" "/DLauncherDir=$launchers" "/DOutputDir=$compiled" (Join-Path $PSScriptRoot 'windows-installer.iss')
+& $compiler '/Q' "/DVersion=$Version" "/DBundleDir=$payload" "/DLauncherDir=$launchers" "/DOutputDir=$compiled" (Join-Path $PSScriptRoot 'windows-installer.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup compilation failed.' }
 $name = "rproj-$Version-windows-x86_64-setup.exe"
 $installer = Join-Path $compiled $name
-Sign-Executable $installer
+if (!$Draft) { Sign-Executable $installer }
 $versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
 if (([string]$versionInfo.ProductName).TrimEnd(' ') -cne 'rproj' -or
     ([string]$versionInfo.ProductVersion).TrimEnd(' ') -cne $Version) {
-    throw 'Signed installer product or version metadata does not match the release.'
+    throw 'Installer product or version metadata does not match the release.'
 }
+$name = if ($Draft) { "rproj-$Version-windows-x86_64-unsigned-candidate.exe" } else { $name }
 $destination = Join-Path $OutputDirectory $name
-if (Test-Path -LiteralPath $destination) { throw "Signed installer already exists: $destination" }
+if (Test-Path -LiteralPath $destination) { throw "Installer already exists: $destination" }
 Move-Item -LiteralPath $installer -Destination $destination
 $hash = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
 "$hash  $name" | Set-Content -LiteralPath ($destination + '.sha256') -Encoding ascii
-Write-Host "Signed installer: $destination"
+Write-Host "Installer: $destination"

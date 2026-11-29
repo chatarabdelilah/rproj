@@ -1,0 +1,107 @@
+name: Windows release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full commit SHA with successful CI on main
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the candidate and verify its CI artifact
+        shell: pwsh
+        env:
+          CANDIDATE_COMMIT: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $commit = $env:CANDIDATE_COMMIT
+          if ($commit -cnotmatch '^[0-9a-f]{40}$') { throw 'Supply a full lowercase commit SHA.' }
+          git merge-base --is-ancestor $commit HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'The candidate must be on main.' }
+          git cat-file -e "${commit}:.github/workflows/windows-release-candidate.yml"
+          if ($LASTEXITCODE -ne 0) { throw 'The candidate predates unsigned installer support.' }
+          $runs = gh run list --workflow ci.yml --branch main --event push --commit $commit --status success --limit 10 --json databaseId,headSha
+          if ($LASTEXITCODE -ne 0) { throw 'Could not look up candidate CI.' }
+          $run = ($runs | ConvertFrom-Json) | Where-Object headSha -CEQ $commit | Select-Object -First 1
+          if (!$run) { throw 'The candidate needs a successful push CI run on main.' }
+          $candidate = Join-Path $env:RUNNER_TEMP 'rproj-candidate'
+          $output = Join-Path $candidate 'output'
+          New-Item -ItemType Directory -Path $candidate, $output | Out-Null
+          gh run download $run.databaseId --name rproj-desktop-windows-x86_64 --dir $output
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the exact candidate portable artifact. Its retention may have expired.' }
+          $archives = @(Get-ChildItem -LiteralPath $output -File -Filter '*.zip')
+          if ($archives.Count -ne 1) { throw 'Expected exactly one portable ZIP.' }
+          $archive = $archives[0]
+          $hash = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $checksum = (Get-Content -LiteralPath ($archive.FullName + '.sha256') -Raw).Trim()
+          if ($checksum -cne "$hash  $($archive.Name)") { throw 'Portable artifact SHA-256 does not match.' }
+          $extracted = Join-Path $candidate 'portable'
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $extracted
+          $bundles = @(Get-ChildItem -LiteralPath $extracted -Directory)
+          if ($bundles.Count -ne 1) { throw 'Expected exactly one portable bundle.' }
+          $bundle = $bundles[0].FullName
+          $metadata = Get-Content -LiteralPath (Join-Path $bundle 'build.json') -Raw | ConvertFrom-Json
+          if ($metadata.source_commit -cne $commit -or $metadata.source_dirty -ne $false -or $metadata.version -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw 'The portable build metadata does not match the clean candidate.'
+          }
+          git checkout --detach $commit
+          if ($LASTEXITCODE -ne 0) { throw 'Could not check out the candidate installer source.' }
+          "RPROJ_CANDIDATE_ROOT=$candidate", "RPROJ_CANDIDATE_BUNDLE=$bundle", "RPROJ_CANDIDATE_VERSION=$($metadata.version)" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "Project version: $($metadata.version)", "Candidate commit: $commit", "Source CI run: $($run.databaseId)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+      - name: Install the desktop toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.0'
+      - name: Prepare the pinned Inno Setup compiler
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.4.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ine 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Inno Setup checksum mismatch.'
+          }
+          $directory = Join-Path $env:RUNNER_TEMP 'rproj-inno'
+          $arguments = '/PORTABLE=1 /CURRENTUSER /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="' + $directory + '"'
+          $process = Start-Process -FilePath $setup -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Inno Setup preparation failed with exit $($process.ExitCode)." }
+          $directory | Add-Content -LiteralPath $env:GITHUB_PATH
+      - name: Build the unsigned installer candidate
+        shell: pwsh
+        run: |
+          $output = Join-Path $env:RPROJ_CANDIDATE_ROOT 'output'
+          ./scripts/build-windows-installer.ps1 -Draft -Bundle $env:RPROJ_CANDIDATE_BUNDLE -Version $env:RPROJ_CANDIDATE_VERSION `
+            -Toolchain '1.99.0' -Target 'x86_64-pc-windows-msvc' -OutputDirectory $output
+          $name = "rproj-${env:RPROJ_CANDIDATE_VERSION}-windows-x86_64-unsigned-candidate.exe"
+          $installer = Join-Path $output $name
+          if (!(Test-Path -LiteralPath $installer -PathType Leaf) -or (Get-Item -LiteralPath $installer).Length -eq 0) {
+            throw 'The candidate build did not produce the expected installer.'
+          }
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath ($installer + '.sha256') -Raw).Trim() -cne "$hash  $name") {
+            throw 'The unsigned candidate installer checksum does not match.'
+          }
+      - name: Preserve candidate artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: rproj-windows-unsigned-candidate-${{ inputs.commit }}
+          path: |
+            ${{ env.RPROJ_CANDIDATE_ROOT }}/output/*.zip
+            ${{ env.RPROJ_CANDIDATE_ROOT }}/output/*-unsigned-candidate.exe
+            ${{ env.RPROJ_CANDIDATE_ROOT }}/output/*.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

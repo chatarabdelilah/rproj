@@ -97,6 +97,15 @@ CI uses its run identity. This does not require publishing or changing versions.
 
 ## Proportionate verification
 
+Run the **Windows release candidate** workflow on `main` with the full SHA of
+a commit that includes the workflow to prepare an unsigned installer for
+testing. The workflow verifies the portable artifact from a successful push CI
+run for that commit and uses the
+installer source from the same commit. Download the portable ZIP, unsigned
+installer, and their checksums from the workflow run. These artifacts expire
+after 14 days. Treat artifacts in the public repository as shareable downloads.
+The workflow has read-only repository permissions and does not publish a release.
+
 Build the signed Windows installer from a clean release checkout by running
 `./scripts/package-desktop.ps1 -SignedInstaller -SigningCertificateThumbprint
 <certificate-thumbprint>` on Windows. Install Inno Setup 6 and the Windows SDK
