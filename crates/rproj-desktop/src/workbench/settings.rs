@@ -58,7 +58,7 @@ impl SettingsSession {
             .to_string_lossy()
             .into()
     }
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.loaded.as_ref().is_some_and(|l| l.draft.dirty())
     }
     fn changed(&mut self) {

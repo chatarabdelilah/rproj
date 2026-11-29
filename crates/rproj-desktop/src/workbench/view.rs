@@ -293,6 +293,13 @@ impl Workbench {
                             }))
                     }),
             )
+            .children({
+                #[cfg(windows)]
+                let controls = self.desktop_update_controls(cx);
+                #[cfg(not(windows))]
+                let controls = Vec::<AnyElement>::new();
+                controls
+            })
             .when_some(self.preferences_error.clone(), |view, error| {
                 view.child(div().text_xs().child(error))
             })

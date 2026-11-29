@@ -145,6 +145,9 @@ pub(super) struct Session {
     sync_json: bool,
 }
 impl Session {
+    pub(super) fn has_unsaved_changes(&self) -> bool {
+        self.draft.as_ref().is_some_and(Draft::dirty)
+    }
     fn changed(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.prepared = None;

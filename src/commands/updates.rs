@@ -152,14 +152,9 @@ fn collect_inventory(inventory: Inventory) -> Result<Report> {
                 "Discovery budget exhausted; check incomplete"
             );
             requests += 1;
-            let request = ureq::get(url)
-                .header("User-Agent", concat!("rproj/", env!("CARGO_PKG_VERSION")))
-                .config()
-                .http_status_as_error(false)
-                .max_redirects(0)
-                .timeout_global(Some(remaining.min(Duration::from_secs(5))))
-                .build();
-            let mut response = request.call().context("Release metadata unavailable")?;
+            let mut response =
+                rproj_core::release_http::get(url, remaining.min(Duration::from_secs(5)), 0)
+                    .context("Release metadata unavailable")?;
             if response.status().as_u16() == 429
                 || (response.status().as_u16() == 403
                     && (response

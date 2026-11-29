@@ -97,6 +97,21 @@ CI uses its run identity. This does not require publishing or changing versions.
 
 ## Proportionate verification
 
+Build the signed Windows installer from a clean release checkout by running
+`./scripts/package-desktop.ps1 -SignedInstaller -SigningCertificateThumbprint
+<certificate-thumbprint>` on Windows. Install Inno Setup 6 and the Windows SDK
+SignTool on the signing host. Supply the comma-separated SHA-256 hashes of the
+authorized publisher certificates in `RPROJ_WINDOWS_PUBLISHER_PINS` before
+building. Include both certificates in a release that precedes a signing
+certificate rotation. Keep the private signing key outside the repository.
+
+After verifying Cargo publication and the matching tag, attach the signed
+`rproj-<version>-windows-x86_64-setup.exe` and its `.sha256` to the matching
+GitHub prerelease. Attach release assets to a test prerelease for the
+[Windows A-to-B acceptance](windows-install-acceptance.md) before making the
+installer the public Windows download. The portable package remains available
+for development and VM testing.
+
 During implementation, run focused tests for the changed behavior and its callers. Run the ordinary suite, formatting, and clippy before the runtime PR is ready. Capture summaries and failures rather than repeatedly loading successful test output. Wait for CI state changes instead of frequent unchanged polling.
 
 Run external/live checks when the changed paths require them, not for unrelated configuration or documentation edits. Do not rerun the same successful local gate after a documentation-only correction; record the unchanged runtime/dependency identity instead. Reviewed-head and merged-main CI remain mandatory. A release candidate still requires the preparation checklist above, including locked packaging and applicable live evidence. Never count a skipped prerequisite as a pass.
