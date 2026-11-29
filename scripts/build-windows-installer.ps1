@@ -4,12 +4,14 @@ param(
     [Parameter(Mandatory)][string]$Bundle,
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][string]$Toolchain,
-    [Parameter(Mandatory)][string]$Target,
+    [Parameter(Mandatory)][ValidateSet('x86_64-pc-windows-msvc')][string]$Target,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{40}$')][string]$SigningCertificateThumbprint
 )
 
 $ErrorActionPreference = 'Stop'
+$Bundle = (Resolve-Path -LiteralPath $Bundle).ProviderPath
+$OutputDirectory = (Resolve-Path -LiteralPath $OutputDirectory).ProviderPath
 $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
 $compiler = if ($iscc) { $iscc.Source } else { Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe' }
 if (!(Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 6 is required. Put ISCC.exe on PATH or install it in its default location.' }

@@ -71,8 +71,17 @@ fn main() {
     if ($LASTEXITCODE -ne 23 -or $output -cne '0.25.0:two words|保存') { throw 'CLI forwarding failed.' }
     Invoke-Activation $b '0.27.0' $false
     if ([IO.File]::ReadAllText($active) -cne $before) { throw 'Failed self-check replaced the active bundle.' }
+    if (@(Get-ChildItem -LiteralPath (Join-Path $root 'versions') -Directory).Count -ne 1) { throw 'Failed activation left an unused staged bundle.' }
     $lock = [IO.File]::Open((Join-Path $root 'install.lock'), 'Open', 'ReadWrite', 'None')
     try { Invoke-Activation $b '0.26.0' $false } finally { $lock.Dispose() }
+    foreach ($name in @('start.lock', 'owner.lock')) {
+        $watchLock = [IO.File]::Open((Join-Path $root "data/watch/$name"), 'Open', 'ReadWrite', 'ReadWrite')
+        try {
+            $watchLock.Lock(0, [long]::MaxValue)
+            Invoke-Activation $b '0.26.0' $false
+            if ([IO.File]::ReadAllText($active) -cne $before) { throw 'Activation bypassed the Watch lock.' }
+        } finally { $watchLock.Dispose() }
+    }
     $oldBundle = Join-Path $root "versions/$before"
     $running = Start-Process -FilePath $cli -ArgumentList 'hold' -WindowStyle Hidden -PassThru
     try {

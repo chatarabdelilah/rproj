@@ -10,6 +10,9 @@ $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
 $lock = $null
 $activation = $null
+$destination = $null
+$published = $false
+$watchLocks = @()
 try {
     $lock = [IO.File]::Open((Join-Path $Root 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     $marker = Join-Path $Root 'active-bundle'
@@ -57,6 +60,15 @@ try {
     }
     $activation = Join-Path $Root "activate-$id"
     [IO.File]::WriteAllText($activation, $id, [Text.Encoding]::ASCII)
+    # Match the CLI's Watch start and supervisor locks through pointer publication.
+    $watchDirectory = Join-Path $Root 'data/watch'
+    New-Item -ItemType Directory -Path $watchDirectory -Force | Out-Null
+    foreach ($name in @('start.lock', 'owner.lock')) {
+        $watchLock = [IO.File]::Open((Join-Path $watchDirectory $name), 'OpenOrCreate', 'ReadWrite', 'ReadWrite')
+        $watchLocks += $watchLock
+        try { $watchLock.Lock(0, [long]::MaxValue) }
+        catch { throw 'Watch or another rproj command is active. Wait for it to stop before updating.' }
+    }
     $environment = $null
     $pathChanged = $false
     try {
@@ -72,6 +84,7 @@ try {
         }
         if ([IO.File]::Exists($marker)) { [IO.File]::Replace($activation, $marker, (Join-Path $Root 'previous-bundle')) }
         else { [IO.File]::Move($activation, $marker) }
+        $published = $true
     } catch {
         if ($pathChanged) {
             if ($null -eq $savedPath) { $environment.DeleteValue('Path') }
@@ -100,5 +113,15 @@ try {
     exit 1
 } finally {
     if ($activation -and [IO.File]::Exists($activation)) { [IO.File]::Delete($activation) }
+    if (!$published -and $destination -and (Test-Path -LiteralPath $destination -PathType Container)) {
+        try {
+            $resolved = (Resolve-Path -LiteralPath $destination).ProviderPath
+            $parent = (Resolve-Path -LiteralPath $versions).ProviderPath
+            if ((Split-Path -Parent $resolved) -ieq $parent -and (Split-Path -Leaf $resolved) -ceq $id) {
+                Remove-Item -LiteralPath $resolved -Recurse -Force
+            }
+        } catch { Write-Warning $_ }
+    }
+    foreach ($watchLock in $watchLocks) { $watchLock.Dispose() }
     if ($lock) { $lock.Dispose() }
 }
