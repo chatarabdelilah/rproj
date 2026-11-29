@@ -22,12 +22,12 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**0.25.0 alpha candidate.** Default TestEZ runs give Studio guidance.
+**0.25.0 is the published CLI and core alpha.** Default TestEZ runs give Studio guidance.
 Generated TestEZ CI runs the quality gate. On Windows, TestEZ Companion
 passed all three starter specs in Studio, and the desktop passed a
-separate explicit Lute-native case. [Candidate notes](releases/release-notes-0.25.0.md).
+separate explicit Lute-native case. [Release notes](releases/release-notes-0.25.0.md).
 
-**0.24.1 is the published CLI and core alpha.** The patch collects the Rokit tool setup and
+**0.24.1 shipped as a CLI and core alpha.** The patch collects the Rokit tool setup and
 desktop Activity fixes. Windows acceptance covered reviewed updates, scoped
 Custom Test and plain-text Activity output, Watch restart and stop, Copy Source
 through the clipboard, and Catalog browser handoff.

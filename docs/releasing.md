@@ -1,10 +1,13 @@
 # Releasing rproj
 
-**0.25.0 is the next public alpha candidate.** The minor version reflects the
-change to default TestEZ runs and generated CI. See the
-[candidate notes](releases/release-notes-0.25.0.md).
+The published baseline is **0.25.0, public alpha**. Both crates.io archives
+matched their registry checksums and recorded clean commit
+`b29e14d1ea0c434aad56a81f0289e5d732585e77`. The annotated tag and
+[GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.25.0)
+match that commit. See the [release notes](releases/release-notes-0.25.0.md)
+and [release CI](https://github.com/chatarabdelilah/rproj/actions/runs/46231062535).
 
-The published baseline is **0.24.1, public alpha**. Both crates.io archives
+The previous published baseline was **0.24.1, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `a9cedf3a46d9863a777bde54097aa3868f931e3d`. The annotated tag and
 [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.24.1)
