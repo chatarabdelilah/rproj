@@ -11,9 +11,10 @@ its matching CLI worker. Cargo remains available for CLI installation.
   the current search, including source and stderr labels.
 - Background Watch and managed workers use `process-wrap` 11.0.0.
 
-To update this portable build, download and extract the next release into a
-new folder. The public installer and one-click updates are pending trusted
-Windows signing and a signed upgrade test.
+This portable build is unsigned. To update, download and extract the next
+release into a new folder. The public installer and one-click updates are
+pending trusted Windows signing and a signed upgrade test.
 
-The workspace RustSec audit found zero vulnerabilities and nine dependency
-maintenance warnings.
+Windows checks covered live Rojo Watch, Wally and Jest background recovery,
+and managed activation in disposable fixtures. The workspace RustSec audit
+found zero vulnerabilities and nine dependency maintenance warnings.
