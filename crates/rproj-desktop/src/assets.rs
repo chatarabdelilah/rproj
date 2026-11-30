@@ -7,9 +7,13 @@ gpui_kit::assets::icon_assets!(
 );
 
 pub(crate) struct Assets;
+pub(crate) const LOGO: &str = "brand/rproj.png";
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/rproj.png"))));
+        }
         match WorkbenchIcons.load(path)? {
             Some(icon) => Ok(Some(icon)),
             None => gpui_kit::assets::Assets.load(path),
@@ -19,6 +23,9 @@ impl AssetSource for Assets {
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
         let mut paths = gpui_kit::assets::Assets.list(path)?;
         paths.extend(WorkbenchIcons.list(path)?);
+        if LOGO.starts_with(path) {
+            paths.push(LOGO.into());
+        }
         paths.sort();
         paths.dedup();
         Ok(paths)

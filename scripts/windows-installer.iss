@@ -5,6 +5,7 @@ AppVersion={#Version}
 VersionInfoProductName=rproj
 VersionInfoVersion={#Version}
 VersionInfoProductTextVersion={#Version}
+SetupIconFile=..\crates\rproj-desktop\assets\rproj.ico
 DefaultDirName={localappdata}\rproj
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

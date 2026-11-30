@@ -51,12 +51,14 @@ $launchers = Join-Path $work 'launchers'
 $compiled = Join-Path $work 'output'
 New-Item -ItemType Directory -Path $work, $launchers, $compiled | Out-Null
 Copy-Item -LiteralPath $Bundle -Destination $payload -Recurse
+$iconResource = Join-Path $work 'rproj-icon.res'
+& (Join-Path $PSScriptRoot '../crates/rproj-desktop/assets/compile-icon.ps1') $iconResource
 foreach ($name in @('rproj.exe', 'rproj-desktop.exe')) {
     $executable = Join-Path $payload $name
     if (!$Draft) { Sign-Executable $executable }
     ($metadata.binaries | Where-Object name -CEQ $name).sha256 = (Get-FileHash -LiteralPath $executable -Algorithm SHA256).Hash.ToLowerInvariant()
     $launcher = Join-Path $launchers $name
-    $config = if ($name -eq 'rproj-desktop.exe') { @('--cfg', 'desktop_launcher') } else { @() }
+    $config = if ($name -eq 'rproj-desktop.exe') { @('--cfg', 'desktop_launcher', '-C', "link-arg=$iconResource") } else { @() }
     & rustc "+$Toolchain" --edition=2024 --target $Target -C 'target-feature=+crt-static' -C opt-level=2 @config (Join-Path $PSScriptRoot 'windows-launcher.rs') -o $launcher
     if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed: $name" }
     if (!$Draft) { Sign-Executable $launcher }
