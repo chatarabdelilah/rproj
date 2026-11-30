@@ -200,8 +200,11 @@ impl Workbench {
             .gap(theme::GROUP_GAP)
             .child(
                 div()
+                    .h_flex()
+                    .gap_2()
                     .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
+                    .child(img(crate::assets::LOGO).size(rems(1.5)).flex_none())
                     .child("rproj"),
             )
             .child(switcher)
