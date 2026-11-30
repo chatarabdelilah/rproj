@@ -106,7 +106,7 @@ try {
 
     $build = [ordered]@{
         schema_version = 1
-        distribution_status = 'unreleased_development'
+        distribution_status = 'portable_build'
         version = $version
         target = $Target
         source_commit = $commit

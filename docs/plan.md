@@ -24,6 +24,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 **0.25.0 is the published alpha for the CLI and core library.** The matching
 Windows desktop and CLI worker are available together as a portable CI artifact.
+The [0.26.0 candidate](releases/release-notes-0.26.0.md) prepares the Windows
+portable bundle for direct download from GitHub Releases. The public installer
+and in-app installation of updates require trusted signing and signed upgrade
+acceptance.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
 [Release notes](releases/release-notes-0.25.0.md).

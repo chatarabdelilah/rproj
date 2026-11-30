@@ -36,11 +36,9 @@ New Project guides you through setup and shows the destination before creation. 
 
 ### Portable CLI and desktop for x64 Windows
 
-Use the development archive when copying the CLI to a machine without the Visual C++ Redistributable. Its `rproj.exe` includes the MSVC runtime through static linking.
-
-1. Sign in to GitHub and open a recent successful `main` run in [CI](https://github.com/chatarabdelilah/rproj/actions/workflows/ci.yml?query=branch%3Amain). Under **Artifacts**, download **rproj-desktop-windows-x86_64**.
-2. Extract the downloaded ZIP, then extract the portable ZIP inside it. Keep **`rproj.exe`** and **`rproj-desktop.exe`** together to use the desktop. For CLI-only use, copy **`rproj.exe`** to the target PC.
-3. Open PowerShell in the folder containing the copied CLI and run `.\rproj.exe --version`. Run `.\rproj.exe app` for the workbench or `.\rproj.exe setup` for terminal Machine Setup.
+1. Open [GitHub Releases](https://github.com/chatarabdelilah/rproj/releases) and download the Windows x64 portable ZIP and its SHA-256 checksum from the same alpha release. Development builds are available from successful [main CI runs](https://github.com/chatarabdelilah/rproj/actions/workflows/ci.yml?query=branch%3Amain).
+2. Extract the portable ZIP and keep **`rproj.exe`** and **`rproj-desktop.exe`** together. The CLI includes the MSVC runtime through static linking.
+3. Open **`rproj-desktop.exe`** directly or run `.\rproj.exe app` from the extracted folder. Run `.\rproj.exe setup` for terminal Machine Setup.
 
 ### Install from source
 

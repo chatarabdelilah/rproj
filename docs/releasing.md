@@ -179,4 +179,11 @@ git push origin "v$version"
 gh release create "v$version" --verify-tag --notes-file $notes --prerelease --title "rproj v$version"
 ```
 
+For a portable-only Windows release, use the portable artifact from successful
+push CI for the verified release commit. Check the ZIP's SHA-256 and the
+embedded `build.json` source commit, version, and clean status. Stage the same
+ZIP bytes as `rproj-<version>-windows-x86_64.zip` and write a SHA-256 sidecar
+with the staged filename. Upload both files to the prerelease created above.
+Keep the unsigned installer candidate for testing.
+
 Verify that the GitHub release points to the same commit as the tag, remains marked as a prerelease throughout the alpha phase, and that crates.io reports the selected version as current.
