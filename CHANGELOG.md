@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.0
+
+The Windows alpha bundles Desktop and the matching CLI in a portable ZIP. Desktop adds the RP monogram and **Copy output** to Activity. Background Watch and managed workers use `process-wrap` 11.0.0. [Release notes](docs/releases/release-notes-0.26.0.md).
+
 ## 0.25.0
 
 Default TestEZ runs give Roblox Studio guidance. Explicit arguments still run Lute-native tests, and generated TestEZ CI runs the quality gate. [Release notes](docs/releases/release-notes-0.25.0.md).

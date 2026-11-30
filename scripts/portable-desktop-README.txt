@@ -1,7 +1,7 @@
 rproj desktop - Windows portable alpha
 
-This archive is an unreleased development build. Its package version matching
-a published CLI version does not make this desktop archive a published release.
+Use the ZIP and SHA-256 checksum attached to the same GitHub prerelease for
+public alpha builds. CI also produces portable development builds.
 
 1. Extract the entire ZIP into a folder you can keep. Rust is not required.
 2. Open rproj-desktop.exe, then choose an existing project folder.
@@ -24,8 +24,8 @@ Preferences and recent projects use the existing per-user rproj configuration
 directory in a separate desktop.json file. Project configuration stays in its
 ordinary project files. This alpha does not store API credentials.
 
-build.json identifies both executable hashes and the source commit. A dirty
-source flag means this is a local development build, not a published release.
+build.json identifies both executable hashes, the source commit, and whether
+the source checkout had local changes.
 LICENSE is rproj's license. THIRD-PARTY.md, dependencies.json, and licenses/
 preserve dependency declarations, authors, available notices and provenance.
 Read THIRD-PARTY.md for any explicitly recorded legacy notice omissions;
