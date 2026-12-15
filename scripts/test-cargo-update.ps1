@@ -1,11 +1,7 @@
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 $file = Join-Path $PSScriptRoot '../crates/rproj-core/src/self_update.ps1'
-$errors = $null
-$tree = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$null, [ref]$errors)
-if ($errors) { throw $errors[0] }
-$function = $tree.Find({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Invoke-RprojCargoUpdate'}, $true)
-. ([scriptblock]::Create($function.Extent.Text))
+. $file
 $temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $name = 'rproj cargo test ' + [Guid]::NewGuid().ToString('N')
 $root = Join-Path $temp $name

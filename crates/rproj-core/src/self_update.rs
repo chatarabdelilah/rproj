@@ -133,7 +133,7 @@ pub fn prepare(version: Version) -> Result<Prepared> {
 }
 
 impl Prepared {
-    pub fn restart(self) -> Result<()> {
+    pub fn restart(self, desktop_script: &'static str) -> Result<()> {
         ensure!(
             install_root(&env::current_exe()?)? == self.root,
             "The Cargo installation changed. Reopen Desktop."
@@ -150,7 +150,7 @@ impl Prepared {
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                include_str!("self_update.ps1"),
+                &format!("{}\n{desktop_script}", include_str!("self_update.ps1")),
             ])
             .env_remove("PSModulePath")
             .env("RPROJ_UPDATE_CARGO", cargo()?)

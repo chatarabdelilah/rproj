@@ -121,7 +121,7 @@ impl Workbench {
         } else if self.request_close(window, cx)
             && let Some(prepared) = self.desktop_update.prepared.take()
         {
-            match prepared.restart() {
+            match prepared.restart(include_str!("update_window.ps1")) {
                 Ok(()) => window.remove_window(),
                 Err(error) => self.desktop_update.status = Some(format!("{error:#}")),
             }

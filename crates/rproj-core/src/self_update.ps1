@@ -27,18 +27,23 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress) {
         $info.CreateNoWindow = $true
         $info.UseShellExecute = $false
         $info.RedirectStandardError = $true
-        $output = [IO.File]::Open($log, 'Create', 'Write', 'Read')
-        $build = $null
+        $build = [Diagnostics.Process]::Start($info)
         try {
-            $build = [Diagnostics.Process]::Start($info)
-            $copy = $build.StandardError.BaseStream.CopyToAsync($output)
+            # Drain stderr during compilation but retain only the last 64 Ki characters.
+            $tail = [Text.StringBuilder]::new()
+            $buffer = [char[]]::new(4096)
+            do {
+                $read = $build.StandardError.ReadAsync($buffer, 0, $buffer.Length)
+                while (!$read.Wait(250)) { & $progress }
+                $count = $read.Result
+                [void]$tail.Append($buffer, 0, $count)
+                if ($tail.Length -gt 65536) { [void]$tail.Remove(0, $tail.Length - 65536) }
+                & $progress
+            } while ($count -gt 0)
             while (!$build.WaitForExit(250)) { & $progress }
-            $copy.GetAwaiter().GetResult() | Out-Null
+            [IO.File]::WriteAllText($log, $tail.ToString())
             if ($build.ExitCode -ne 0) { throw "Cargo update failed (exit $($build.ExitCode)). See $log" }
-        } finally {
-            if ($build) { $build.Dispose() }
-            $output.Dispose()
-        }
+        } finally { $build.Dispose() }
         $status = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $status.desktop_version -cne $to -or $status.matching_cli -ne $true) {
             throw 'The updated pair failed its self-check. Run cargo install rproj --locked --force to repair it.'
@@ -47,36 +52,3 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress) {
         foreach ($lock in $locks) { $lock.Dispose() }
     }
 }
-
-$root = $env:RPROJ_UPDATE_ROOT
-$desktop = Join-Path $root 'bin/rproj-desktop.exe'
-$window = $null
-try {
-    $parent = Get-Process -Id ([int]$env:RPROJ_UPDATE_PARENT) -ErrorAction SilentlyContinue
-    if ($parent -and !$parent.WaitForExit(120000)) { throw 'The previous Desktop window did not exit.' }
-    Add-Type -AssemblyName System.Windows.Forms
-    $window = New-Object Windows.Forms.Form
-    $window.Text = "Updating rproj to $env:RPROJ_UPDATE_TO"
-    $window.StartPosition = 'CenterScreen'
-    $window.ControlBox = $false
-    $window.Width = 430
-    $window.Height = 125
-    $label = New-Object Windows.Forms.Label
-    $label.Text = 'Cargo is compiling rproj. Desktop will reopen when it finishes.'
-    $label.Dock = 'Fill'
-    $label.TextAlign = 'MiddleCenter'
-    $bar = New-Object Windows.Forms.ProgressBar
-    $bar.Style = 'Marquee'
-    $bar.Dock = 'Bottom'
-    $window.Controls.Add($label)
-    $window.Controls.Add($bar)
-    $window.Show()
-    Invoke-RprojCargoUpdate $root $env:RPROJ_UPDATE_CARGO $env:RPROJ_UPDATE_FROM $env:RPROJ_UPDATE_TO $env:RPROJ_UPDATE_WATCH { [Windows.Forms.Application]::DoEvents() }
-    $result = "Updated rproj to $env:RPROJ_UPDATE_TO."
-} catch {
-    $result = $_.Exception.Message
-} finally {
-    if ($window) { $window.Dispose() }
-}
-try { [IO.File]::WriteAllText((Join-Path $root 'rproj-update-result.txt'), $result) }
-finally { Start-Process -FilePath $desktop -WindowStyle Hidden }
