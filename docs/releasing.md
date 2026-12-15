@@ -115,7 +115,7 @@ CI uses its run identity. This does not require publishing or changing versions.
 
 ## Cargo distribution
 
-Use Rust 1.99 or newer on Windows with MSVC and the Windows SDK. Check that
+Use Rust 1.100.1 or newer on Windows with MSVC and the Windows SDK. Check that
 the packaged `rproj` source contains the Desktop modules, icon resources
 and build script. The core archive must include the Cargo update helper.
 Run `cargo install --locked --path . --root <empty-test-root>` and verify

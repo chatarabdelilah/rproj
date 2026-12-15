@@ -4,7 +4,7 @@ rproj sets up Roblox development tools and helps you create and maintain Luau pr
 
 ## Install
 
-Cargo installs the CLI and Desktop together on Windows. Use Rust 1.99 or
+Cargo installs the CLI and Desktop together on Windows. Use Rust 1.100.1 or
 newer with MSVC and the Windows SDK.
 
 ```powershell
@@ -58,7 +58,7 @@ New Project guides you through setup and shows the destination before creation. 
 ## Requirements
 
 - Windows with WinGet.
-- Rust 1.99 or newer with Cargo, MSVC build tools and the Windows SDK for Desktop. CLI-only builds support Rust 1.89.
+- Rust 1.100.1 or newer with Cargo, MSVC build tools and the Windows SDK for Desktop. CLI-only builds support Rust 1.89.
 - Network access to install tools and packages.
 
 **Public alpha.** Commands, configuration, and generated files can change between releases. [Changelog](CHANGELOG.md).
@@ -275,15 +275,15 @@ for location, limits, and opt-out.
 
 ```powershell
 cargo test --locked --no-default-features
-cargo +1.99.0 test --locked --features desktop-tests --bin rproj-desktop
-cargo +1.99.0 clippy --locked --features desktop-tests --all-targets -- -D warnings
-cargo +1.99.0 package --locked -p rproj-core -p rproj
+cargo +1.100.1 test --locked --features desktop-tests --bin rproj-desktop
+cargo +1.100.1 clippy --locked --features desktop-tests --all-targets -- -D warnings
+cargo +1.100.1 package --locked -p rproj-core -p rproj
 ```
 
 ### Desktop development (Windows)
 
 ```powershell
-cargo +1.99.0 build --locked --bins
+cargo +1.100.1 build --locked --bins
 ./target/debug/rproj.exe app "C:/path/to/project"
 ```
 

@@ -21,7 +21,7 @@ pub(super) fn fixture(
     std::fs::write(project.path().join("wally.toml"), "[dependencies]\nSignal = \"sleitnick/signal@2.0.1\"\nUnfamiliar = \"someone/unfamiliar@1.0.0\"\n").unwrap();
     let snapshot = rproj_core::inspect(project.path()).unwrap();
     let preferences = project.path().join("desktop.json");
-    let (handle, view) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         // Hit testing must not sample a different point in the entrance animation.
         cx.set_reduce_motion(true);
@@ -36,8 +36,8 @@ pub(super) fn fixture(
             cx,
             |window, cx| cx.new(|cx| Workbench::new(None, Some(preferences), window, cx)),
         )
-        .unwrap()
     });
+    let (handle, view) = cx.foreground_executor().block_test(opening).unwrap();
     cx.update(|cx| {
         view.update(cx, |this, cx| {
             // Isolate background connection/prefs messages from deterministic UI inputs.

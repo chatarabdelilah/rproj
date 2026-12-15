@@ -130,7 +130,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.99.0'
+          toolchain: '1.100.1'
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -153,15 +153,15 @@ jobs:
       - name: Install the desktop toolchain
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: '1.99.0'
+          toolchain: '1.100.1'
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-windows-1.99.0
+          key: desktop-windows-1.100.1
       - name: Desktop tests
-        run: cargo +1.99.0 test --locked --features desktop-tests --bin rproj-desktop
+        run: cargo +1.100.1 test --locked --features desktop-tests --bin rproj-desktop
       - name: Desktop Clippy
-        run: cargo +1.99.0 clippy --locked --features desktop-tests --all-targets -- -D warnings
+        run: cargo +1.100.1 clippy --locked --features desktop-tests --all-targets -- -D warnings
       - name: Test Cargo update handoff
         shell: powershell
         run: ./scripts/test-cargo-update.ps1
@@ -169,7 +169,7 @@ jobs:
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'rproj cargo install'
-          cargo +1.99.0 install --locked --debug --path . --root $root --target-dir target
+          cargo +1.100.1 install --locked --debug --path . --root $root --target-dir target
           if ($LASTEXITCODE) { throw 'Cargo install failed.' }
           $check = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
           if ($LASTEXITCODE -or $check.matching_cli -ne $true) { throw 'Missing or mismatched Cargo worker.' }
