@@ -138,7 +138,7 @@ write fails. See [file replacement](../src/file_replace.rs) and
 [Repository CI](../.github/workflows/ci.yml) runs Windows CLI and core checks
 on stable and Rust 1.89, and shared core tests and Clippy checks on Linux and
 macOS. CI verifies the Cargo packages and the official Wally Package Types
-binary on Linux. The Windows desktop job uses Rust 1.99.0 for automated
+binary on Linux. The Windows desktop job uses Rust 1.100.1 for automated
 checks and an isolated Cargo install of both binaries.
 
 Source tests cover command behavior and worker and filesystem boundaries.

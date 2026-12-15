@@ -17,7 +17,7 @@ try {
         $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'rproj' -and $_.profile.test -and $_.executable
     })
     if ($artifacts.Count -ne 1) { throw 'Expected one CLI test executable.' }
-    & cargo '+1.99.0' build --locked --bin rproj-desktop
+    & cargo '+1.100.1' build --locked --bin rproj-desktop
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the native preview.' }
     $preview = Join-Path $repository ('target/creation-preview/' + [Guid]::NewGuid().ToString('N'))
     foreach ($directory in @($preview, (Join-Path $preview 'tools'), (Join-Path $preview 'watch'), (Join-Path $preview 'setups'), (Join-Path $preview 'Browse example'))) {
