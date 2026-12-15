@@ -1,20 +1,29 @@
 # Releasing rproj
 
-The [0.28.0 candidate](releases/release-notes-0.28.0.md) pairs `rproj-core`
-and `rproj`. The Windows updater API changed, so both crates advance together
-to the next minor version. Use Rust 1.100.1 for Desktop release checks.
-After publication, verify the upgrade from 0.27.0 using its original helper.
-Test the new helper separately against a later release as described in
-[Windows acceptance](windows-install-acceptance.md).
+The published baseline is **0.28.0, public alpha**. Both crates.io archives
+record clean commit `8928821f3574e69d97721d05955060d38b682939` from
+[PR #264](https://github.com/chatarabdelilah/rproj/pull/264).
+[Main CI](https://github.com/chatarabdelilah/rproj/actions/runs/49580901460)
+and [read-only verification](https://github.com/chatarabdelilah/rproj/actions/runs/49663257797)
+passed. [GitHub Actions](https://github.com/chatarabdelilah/rproj/actions/runs/49663404468)
+verified both archives again and created the annotated `0.28.0` tag and
+[GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/0.28.0).
+The tag points to the same commit and the prerelease contains only the
+[release notes](releases/release-notes-0.28.0.md).
 
-The published baseline is **0.27.0, public alpha**. Both crates.io archives
+| Published crate | SHA-256 verified against the crates.io index |
+| --- | --- |
+| rproj-core | `5b4b1c7c03f7b18d2d3c36b54b39152e3b30cf284c3a8b7ee5e36ad69bacc3be` |
+| rproj | `6c6db8511aee13fc925acb08cff3d06b23cf2109a6e38c4128c32107723d3044` |
+
+The previous published baseline was **0.27.0, public alpha**. Both crates.io archives
 matched their registry checksums and the locally verified archives from clean
 commit `39144d07990c4ed1b7bc1adbabf8c7cbcc48d3b5`. The annotated tag and
 [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
 match that commit. Cargo is the only distribution channel for this release.
 An isolated Windows install from crates.io with Rust 1.99 built both executables.
-Desktop's self-check confirmed its matching CLI. Live upgrades between
-published versions remain unverified. See the [release notes](releases/release-notes-0.27.0.md)
+Desktop's self-check confirmed its matching CLI. At release time, live upgrades between
+published versions were unverified. See the [release notes](releases/release-notes-0.27.0.md)
 and [release CI](https://github.com/chatarabdelilah/rproj/actions/runs/49502210330).
 
 The previous published baseline was **0.26.0, public alpha**. Both crates.io archives
