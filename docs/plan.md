@@ -22,21 +22,20 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**[0.28.0](releases/release-notes-0.28.0.md) is the release candidate.**
-It adds Desktop build checks, progress and recovery for updates started
-from the new version. Desktop builds require Rust 1.100.1 or newer.
-
-**0.27.0 is the published alpha.** On Windows, `cargo install rproj` builds
-Desktop and its matching CLI. Desktop uses Cargo for in-app updates.
-The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
+**[0.28.0](releases/release-notes-0.28.0.md) is the published alpha.**
+On Windows, `cargo install rproj` builds Desktop and its matching CLI.
+Desktop requires Rust 1.100.1 or newer. The
+[GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/0.28.0)
 contains release notes only.
-Live upgrades between published versions remain unverified. After the next
-owner publication, test an isolated 0.27.0 upgrade using its embedded helper.
-The [new updater acceptance checks](windows-install-acceptance.md) require
-a starting build that includes the readiness and recovery changes.
+
+An isolated upgrade from crates.io passed using the 0.27.0 helper. Both
+versions passed the CLI, Desktop worker and Cargo registration checks.
+The [new updater acceptance checks](windows-install-acceptance.md) still
+need interactive recovery coverage and a later release for a live update
+starting from 0.28.0.
+
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
-[Release notes](releases/release-notes-0.27.0.md).
 
 The workbench covers Machine Setup, New Project, Saved Setups, Project Template,
 and existing-project maintenance. Project workflows include configuration,
