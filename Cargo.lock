@@ -6357,11 +6357,13 @@ dependencies = [
  "anyhow",
  "arboard",
  "blake3",
+ "chrono",
  "clap",
  "crossterm",
  "ctrlc",
  "directories",
  "getrandom 0.4.3",
+ "gpui-kit",
  "inquire",
  "notify-rust",
  "portable-pty",
@@ -6393,7 +6395,6 @@ dependencies = [
  "rbx_reflection",
  "rbx_reflection_database",
  "rbx_types",
- "ring",
  "same-file",
  "semver",
  "serde",
@@ -6404,18 +6405,6 @@ dependencies = [
  "ureq",
  "walkdir",
  "windows 0.62.2",
-]
-
-[[package]]
-name = "rproj-desktop"
-version = "0.27.0"
-dependencies = [
- "anyhow",
- "chrono",
- "gpui-kit",
- "rproj-core",
- "serde_json",
- "tempfile",
 ]
 
 [[package]]

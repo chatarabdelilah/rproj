@@ -9,7 +9,7 @@ use rproj_core::{
 
 pub(super) enum Message {
     Checked(Result<Option<Release>, String>, Option<String>, bool),
-    Downloaded(Result<Prepared, String>),
+    Prepared(Result<Prepared, String>),
 }
 
 #[derive(Default)]
@@ -37,13 +37,20 @@ impl State {
                         self.status = self
                             .release
                             .is_none()
-                            .then(|| "No newer installer found.".into());
+                            .then(|| "No newer Cargo release found.".into());
                     }
-                    Err(error) => self.status = Some(error),
+                    Err(error) => {
+                        self.release = None;
+                        self.status = Some(error);
+                    }
                 }
             }
-            Message::Downloaded(Ok(prepared)) => self.prepared = Some(prepared),
-            Message::Downloaded(Err(error)) => self.status = Some(error),
+            Message::Prepared(Ok(prepared)) => {
+                self.status =
+                    Some("Cargo will compile both apps. This may take several minutes.".into());
+                self.prepared = Some(prepared);
+            }
+            Message::Prepared(Err(error)) => self.status = Some(error),
         }
     }
 }
@@ -61,7 +68,7 @@ impl Workbench {
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             let notice = startup.then(self_update::take_result).flatten();
-            let result = self_update::discover(env!("CARGO_PKG_VERSION"))
+            let result = self_update::discover()
                 .map_err(|error| format!("Could not check for rproj updates. {error:#}"));
             let _ = sender.send(Event::DesktopUpdate(Message::Checked(
                 result,
@@ -72,7 +79,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn download_desktop_update(&mut self, cx: &mut Context<Self>) {
+    fn prepare_desktop_update(&mut self, cx: &mut Context<Self>) {
         if self.desktop_update.busy {
             return;
         }
@@ -84,7 +91,7 @@ impl Workbench {
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             let result = self_update::prepare(release).map_err(|error| format!("{error:#}"));
-            let _ = sender.send(Event::DesktopUpdate(Message::Downloaded(result)));
+            let _ = sender.send(Event::DesktopUpdate(Message::Prepared(result)));
         });
         cx.notify();
     }
@@ -126,17 +133,21 @@ impl Workbench {
         let state = &self.desktop_update;
         let mut controls = Vec::new();
         if let Some(release) = &state.release {
-            let page = release.page();
-            let label = format!("Update rproj to {}", release.version);
+            let page = "https://crates.io/crates/rproj";
+            let label = if state.can_install {
+                format!("Update rproj to {release}")
+            } else {
+                format!("View {release} on crates.io")
+            };
             let button = Button::new("update-rproj")
                 .icon(gpui_kit::assets::IconName::ArrowUp)
                 .label(label)
                 .disabled(state.busy || state.prepared.is_some());
             controls.push(
                 if state.can_install {
-                    button.on_click(cx.listener(|this, _, _, cx| this.download_desktop_update(cx)))
+                    button.on_click(cx.listener(|this, _, _, cx| this.prepare_desktop_update(cx)))
                 } else {
-                    button.on_click(move |_, _, cx| cx.open_url(&page))
+                    button.on_click(move |_, _, cx| cx.open_url(page))
                 }
                 .into_any_element(),
             );
@@ -157,7 +168,7 @@ impl Workbench {
                     .ghost()
                     .disabled(state.busy)
                     .label(if state.busy {
-                        "Checking or downloading…"
+                        "Checking Cargo…"
                     } else {
                         "Check for updates"
                     })

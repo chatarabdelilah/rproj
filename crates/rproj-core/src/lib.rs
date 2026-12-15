@@ -6,7 +6,6 @@ pub mod catalog;
 pub mod creation;
 pub mod desktop_state;
 pub mod inspection;
-pub mod managed_install;
 pub mod operations;
 pub mod project_discovery;
 #[cfg(feature = "template-editor")]
@@ -18,7 +17,6 @@ pub mod release_http;
 #[doc(hidden)]
 pub mod saved_setups;
 #[cfg(windows)]
-#[path = "managed_install/upgrade.rs"]
 pub mod self_update;
 pub mod source_copy;
 #[doc(hidden)]

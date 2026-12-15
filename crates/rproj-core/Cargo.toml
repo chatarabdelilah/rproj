@@ -26,7 +26,6 @@ same-file = "1.0.6"
 ureq = "3.3.0"
 
 [target."cfg(windows)".dependencies]
-ring = "0.17.14"
 anstream = { version = "1.0.0", default-features = false }
 process-wrap = { version = "=11.0.0", features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"], default-features = false }
 tokio = { version = "1.48", features = ["rt", "process", "io-util", "time"] }

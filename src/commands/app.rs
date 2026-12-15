@@ -1,9 +1,5 @@
-use anyhow::{Context, Result, bail, ensure};
-use rproj_core::desktop_state::DesktopState;
-use std::{
-    path::PathBuf,
-    process::{Command, Stdio},
-};
+use anyhow::{Context, Result, ensure};
+use std::process::{Command, Stdio};
 
 pub fn run(project: Option<&std::path::Path>) -> Result<()> {
     launch(project, false)
@@ -15,12 +11,15 @@ pub(super) fn open_project_template() -> Result<()> {
 
 fn launch(project: Option<&std::path::Path>, project_template: bool) -> Result<()> {
     let cli = std::env::current_exe().context("Could not locate rproj")?;
-    let sibling = cli.with_file_name(if cfg!(windows) {
+    let desktop = cli.with_file_name(if cfg!(windows) {
         "rproj-desktop.exe"
     } else {
         "rproj-desktop"
     });
-    let desktop = locate(sibling)?;
+    ensure!(
+        desktop.is_file(),
+        "Desktop is missing beside rproj. Run `cargo install rproj --locked` to install both executables."
+    );
     let mut command = desktop_command(&desktop);
     if project_template {
         check_project_template(&desktop)?;
@@ -64,26 +63,7 @@ fn check_project_template(desktop: &std::path::Path) -> Result<()> {
             && status["desktop_version"].as_str() == Some(env!("CARGO_PKG_VERSION"))
             && status["matching_cli"].as_bool() == Some(true)
             && status["project_template"].as_bool() == Some(true),
-        "Project Template requires a matching desktop package. Extract the current Windows portable archive and run rproj-desktop.exe once, or keep the matching executables together."
+        "Project Template requires a matching desktop package. Run `cargo install rproj --locked` to install both executables."
     );
     Ok(())
-}
-
-fn locate(sibling: PathBuf) -> Result<PathBuf> {
-    if sibling.is_file() {
-        return Ok(sibling);
-    }
-    if let Some(launcher) = rproj_core::managed_install::desktop_launcher() {
-        return Ok(launcher);
-    }
-    let preferences = DesktopState::load(&DesktopState::path()?)?;
-    if let Some(path) = preferences
-        .desktop_executable
-        .filter(|path| path.is_absolute() && path.is_file())
-    {
-        return Ok(path);
-    }
-    bail!(
-        "rproj desktop is not installed. Get the Windows installer from https://github.com/chatarabdelilah/rproj/releases. For a portable installation, keep both executables together. Cargo installation supplies the CLI only."
-    )
 }

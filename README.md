@@ -4,23 +4,31 @@ rproj sets up Roblox development tools and helps you create and maintain Luau pr
 
 ## Install
 
-For Desktop and the CLI together, open [GitHub Releases](https://github.com/chatarabdelilah/rproj/releases). Choose the Windows x64 community installer when available, or use the [portable ZIP](#portable-cli-and-desktop-for-x64-windows).
-
-### Community installer for x64 Windows
-
-1. Download the file ending in `-community-setup.exe`. Windows may show **Unknown publisher**. Check the installer SHA-256 against an independently trusted copy before opening it.
-2. Run the installer for your Windows account. Open `%LOCALAPPDATA%\rproj\bin\rproj-desktop.exe` or run `rproj app` in a new terminal. The installer prepends its launchers to your user PATH and leaves Cargo's files in place.
-3. Use **Check for updates** in Desktop. When an update appears, select **Update rproj**, save drafts, stop Watch, and select **Restart to update**. Desktop checks a project-signed manifest before installing the matching Desktop and CLI.
-
-The community installer is experimental. The full in-app upgrade has not been tested in a Windows VM. Switching from a portable or older unpinned build requires a one-time manual installation.
-
-### CLI only
-
-Install with Rust and Cargo:
+Starting with 0.27.0, Cargo installs the Windows desktop and CLI together.
+The published 0.26.0 crate is CLI-only. Until 0.27.0 is published, use
+[Install from source](#install-from-source) for the pair.
 
 ```powershell
 cargo install rproj
+rproj app
 ```
+
+Cargo compiles both programs. The first build can take several minutes.
+Run `cargo install rproj --locked` to use the tested dependency versions.
+For the CLI alone, use `cargo install rproj --locked --no-default-features`.
+
+### Update rproj
+
+Desktop checks crates.io at startup and when you select **Check for updates**.
+For a crates.io install, choose **Update rproj**, save drafts, finish active
+work, stop Watch and choose **Restart to update**. Cargo builds the selected
+version and Desktop reopens. Keep Rust and the Windows build tools installed.
+Source builds can check versions but require a new source install.
+
+If you used an earlier installer, check `where.exe rproj` in a new terminal.
+Put the Cargo bin directory (normally `%USERPROFILE%\.cargo\bin`) ahead of
+`%LOCALAPPDATA%\rproj\bin` on your user PATH. Old portable folders and
+previously installed applications stay untouched.
 
 ## Quickstart
 
@@ -37,27 +45,19 @@ New Project guides you through setup and shows the destination before creation. 
 ## Requirements
 
 - Windows with WinGet.
-- Rust and Cargo to install from crates.io or source. The portable Windows x64 CLI can bootstrap Rokit without Cargo.
+- Rust 1.99 or newer with Cargo, MSVC build tools and the Windows SDK for Desktop. CLI-only builds support Rust 1.89.
 - Network access to install tools and packages.
 
 **Public alpha.** Commands, configuration, and generated files can change between releases. [Changelog](CHANGELOG.md).
 
-## Other installation options
-
-### Portable CLI and desktop for x64 Windows
-
-1. Open [GitHub Releases](https://github.com/chatarabdelilah/rproj/releases) and download the Windows x64 portable ZIP and its SHA-256 checksum from the same alpha release. Development builds are available from successful [main CI runs](https://github.com/chatarabdelilah/rproj/actions/workflows/ci.yml?query=branch%3Amain).
-2. Extract the portable ZIP and keep **`rproj.exe`** and **`rproj-desktop.exe`** together. The CLI includes the MSVC runtime through static linking.
-3. Open **`rproj-desktop.exe`** directly or run `.\rproj.exe app` from the extracted folder. Run `.\rproj.exe setup` for terminal Machine Setup.
-
-### Install from source
+## Install from source
 
 The repository version can be installed with:
 
 ```powershell
 git clone https://github.com/chatarabdelilah/rproj.git
 cd rproj
-cargo install --path .
+cargo install --locked --path .
 ```
 
 ## What rproj does
@@ -145,10 +145,7 @@ setup selections. In an existing project, `rproj setup blender` creates a missin
 `blender/scene.blend` and preserves an existing scene. Missing Blender is reported
 before project creation; ordinary Upgrade does not generate binary asset files.
 
-`rproj app [path]` locates a sibling or previously registered desktop
-executable; installing the CLI with Cargo does not download the GUI. Desktop
-distribution and acceptance evidence are tracked in the
-[feasibility record](docs/archive/desktop-feasibility.md).
+`rproj app [path]` opens `rproj-desktop.exe` beside the CLI. Keep the two executables together.
 
 On Windows, `rproj watch start` runs that sourcemap Watch in the background after rproj closes. Only one project can run in the background per user. Use `rproj watch status`, `rproj watch logs`, and `rproj watch stop` from any directory. Stop finishes the active recovery command before skipping later work. During watching it terminates the owned process tree. Startup is manual; Watch does not restart after logout/reboot or failure. It does not run Rojo Serve.
 
@@ -264,27 +261,18 @@ for location, limits, and opt-out.
 ### Checks
 
 ```powershell
-cargo test --locked
-cargo clippy --locked --all-targets -- -D warnings
-cargo package --locked -p rproj-core -p rproj
+cargo test --locked --no-default-features
+cargo +1.99.0 test --locked --features desktop-tests --bin rproj-desktop
+cargo +1.99.0 clippy --locked --features desktop-tests --all-targets -- -D warnings
+cargo +1.99.0 package --locked -p rproj-core -p rproj
 ```
 
 ### Desktop development (Windows)
 
-CLI/core retain Rust 1.89 support. The pinned GPUI dependencies use a separate
-Rust 1.99.0 build; default workspace commands build CLI/core. With that toolchain
-available, build the matching pair and open an existing project:
-
 ```powershell
-cargo +1.99.0 build --locked -p rproj -p rproj-desktop
+cargo +1.99.0 build --locked --bins
 ./target/debug/rproj.exe app "C:/path/to/project"
-pwsh -File scripts/package-desktop.ps1
 ```
-
-The portable script builds with a static MSVC runtime, bundles dependency
-notices, and verifies the extracted executables. Its archive is a development
-build until a coordinated release is prepared. Native acceptance and remaining
-distribution checks are recorded in [the framework record](docs/archive/desktop-feasibility.md).
 
 The codebase separates CLI dispatch, decision modeling, catalogs, command orchestration, and filesystem/process steps. See [Architecture](https://github.com/chatarabdelilah/rproj/blob/main/docs/architecture.md), [Development plan](https://github.com/chatarabdelilah/rproj/blob/main/docs/plan.md), [UX redesign](https://github.com/chatarabdelilah/rproj/blob/main/docs/archive/ux-redesign.md), and [Release process](https://github.com/chatarabdelilah/rproj/blob/main/docs/releasing.md).
 

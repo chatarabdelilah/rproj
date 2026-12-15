@@ -1,4 +1,6 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+// GPUI's test support is opt-in so CLI-only tests never build the UI stack.
+#![cfg(any(not(test), feature = "desktop-tests"))]
 
 mod assets;
 mod workbench;

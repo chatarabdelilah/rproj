@@ -1371,67 +1371,29 @@ fn load_preferences(override_path: Option<PathBuf>) -> Result<(DesktopState, Pat
             Some(path) => path,
             None => DesktopState::path()?,
         };
-        let mut state = DesktopState::load(&path)?;
-        let executable = std::env::current_exe()?;
-        if state.desktop_executable.as_ref() != Some(&executable) {
-            state.desktop_executable = Some(executable);
-            state.save(&path)?;
-        }
-        Ok((state, path))
+        Ok((DesktopState::load(&path)?, path))
     })()
     .map_err(|error| format!("{error:#}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Activity, DesktopState, Event, Section, Workbench, connection_event, load_preferences,
-    };
+    use super::{Activity, Event, Section, Workbench, connection_event, load_preferences};
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{
         AppContext, Bounds, Point, TestAppContext, WindowBounds, WindowOptions, px, size,
     };
 
     #[test]
-    fn matching_registration_preserves_preferences_bytes() {
+    fn opening_preferences_ignores_old_registration_without_rewriting() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("desktop.json");
-        let executable = std::env::current_exe().unwrap();
-        let text = format!(
-            "{{\n  \"schema_version\": 1, \"appearance\": \"dark\",\n  \"recent_projects\": [],\n  \"desktop_executable\": {},\n  \"extra_metadata\": {{\"retained\": true}}\n}}\n",
-            serde_json::to_string(&executable).unwrap()
-        );
-        std::fs::write(&path, &text).unwrap();
-
+        let text = r#"{"schema_version":1,"appearance":"dark","recent_projects":[],"desktop_executable":"old.exe"}"#;
+        std::fs::write(&path, text).unwrap();
         let (loaded, loaded_path) = load_preferences(Some(path.clone())).unwrap();
-
         assert_eq!(loaded_path, path);
-        assert_eq!(loaded.desktop_executable, Some(executable));
+        assert_eq!(loaded.appearance, super::Appearance::Dark);
         assert_eq!(std::fs::read(path).unwrap(), text.as_bytes());
-    }
-
-    #[test]
-    fn moved_registration_updates_preferences() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("desktop.json");
-        let previous = DesktopState {
-            desktop_executable: Some(directory.path().join("previous-desktop.exe")),
-            appearance: super::Appearance::Dark,
-            recent_projects: vec![directory.path().join("project")],
-            ..DesktopState::default()
-        };
-        previous.save(&path).unwrap();
-
-        let (loaded, _) = load_preferences(Some(path.clone())).unwrap();
-        let saved = DesktopState::load(&path).unwrap();
-
-        assert_eq!(
-            loaded.desktop_executable,
-            Some(std::env::current_exe().unwrap())
-        );
-        assert_eq!(saved.desktop_executable, loaded.desktop_executable);
-        assert_eq!(saved.appearance, previous.appearance);
-        assert_eq!(saved.recent_projects, previous.recent_projects);
     }
 
     #[test]

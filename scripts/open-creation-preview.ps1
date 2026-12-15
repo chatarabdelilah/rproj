@@ -11,13 +11,13 @@ Push-Location -LiteralPath $repository
 try {
     # The test executable injects explicit storage. Environment profile overrides
     # do not reliably redirect directories::ProjectDirs on Windows.
-    $messages = & cargo test --locked --bin rproj --no-run --message-format=json
+    $messages = & cargo test --locked --no-default-features --bin rproj --no-run --message-format=json
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the isolated creation worker.' }
     $artifacts = @($messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
         $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'rproj' -and $_.profile.test -and $_.executable
     })
     if ($artifacts.Count -ne 1) { throw 'Expected one CLI test executable.' }
-    & cargo '+1.99.0' build --locked -p rproj-desktop
+    & cargo '+1.99.0' build --locked --bin rproj-desktop
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the native preview.' }
     $preview = Join-Path $repository ('target/creation-preview/' + [Guid]::NewGuid().ToString('N'))
     foreach ($directory in @($preview, (Join-Path $preview 'tools'), (Join-Path $preview 'watch'), (Join-Path $preview 'setups'), (Join-Path $preview 'Browse example'))) {

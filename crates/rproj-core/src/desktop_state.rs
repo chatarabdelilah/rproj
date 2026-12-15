@@ -21,7 +21,6 @@ pub struct DesktopState {
     pub schema_version: u32,
     pub appearance: Appearance,
     pub recent_projects: Vec<PathBuf>,
-    pub desktop_executable: Option<PathBuf>,
 }
 
 impl Default for DesktopState {
@@ -30,7 +29,6 @@ impl Default for DesktopState {
             schema_version: 1,
             appearance: Appearance::System,
             recent_projects: Vec::new(),
-            desktop_executable: None,
         }
     }
 }

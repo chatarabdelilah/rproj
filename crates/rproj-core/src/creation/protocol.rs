@@ -48,7 +48,7 @@ impl CreationContext {
     pub fn sources(&self, setup: Option<&str>) -> Result<CreationSources> {
         ensure!(
             self.protocol == CREATION_PROTOCOL,
-            "Unsupported creation protocol; use a matching portable distribution"
+            "Unsupported creation protocol; install matching binaries with `cargo install rproj --locked`"
         );
         let selected_setup = setup
             .map(|name| {

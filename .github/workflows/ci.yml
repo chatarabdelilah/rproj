@@ -80,13 +80,13 @@ jobs:
           key: ${{ matrix.toolchain }}
 
       - name: Build
-        run: cargo build --locked --all-targets
+        run: cargo build --locked --no-default-features --all-targets
 
       - name: Test
         # The default test set. The `#[ignore]`d live suite is deliberately
         # NOT run here: it installs real tools, hits the network, and must
         # be serial. It is run by hand before a release.
-        run: cargo test --locked
+        run: cargo test --locked --no-default-features
 
       - name: Clippy
         # Only on stable. Running it on the MSRV leg would fail whenever a
@@ -94,7 +94,7 @@ jobs:
         # would mean the MSRV leg reports lint drift rather than MSRV
         # breakage.
         if: matrix.toolchain == 'stable'
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
 
       - name: Format
         if: matrix.toolchain == 'stable'
@@ -120,7 +120,7 @@ jobs:
           chmod +x "$RUNNER_TEMP/wpt-release/wally-package-types"
           echo "RPROJ_WPT_TEST_BIN=$RUNNER_TEMP/wpt-release/wally-package-types" >> "$GITHUB_ENV"
       - name: Check generic-default and const compatibility
-        run: cargo test --locked --test wpt_release -- --ignored --exact released_wpt_preserves_valid_generic_types_and_parses_const
+        run: cargo test --locked --no-default-features --test wpt_release -- --ignored --exact released_wpt_preserves_valid_generic_types_and_parses_const
 
   package:
     name: package
@@ -128,7 +128,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.0'
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -142,7 +144,7 @@ jobs:
         run: cargo package --locked -p rproj-core -p rproj --target-dir target/package-check-${{ github.run_id }}-${{ github.run_attempt }}
 
   desktop:
-    name: desktop (Windows portable)
+    name: desktop (Windows Cargo install)
     runs-on: windows-latest
     if: github.event_name != 'schedule'
     timeout-minutes: 60
@@ -157,31 +159,20 @@ jobs:
         with:
           key: desktop-windows-1.99.0
       - name: Desktop tests
-        run: cargo +1.99.0 test --locked -p rproj-desktop
+        run: cargo +1.99.0 test --locked --features desktop-tests --bin rproj-desktop
       - name: Desktop Clippy
-        run: cargo +1.99.0 clippy --locked -p rproj-desktop --all-targets -- -D warnings
-      - name: Test managed Windows activation
-        run: ./scripts/test-windows-install.ps1 -Toolchain '1.99.0'
-      - name: Verify dependency notice preservation
+        run: cargo +1.99.0 clippy --locked --features desktop-tests --all-targets -- -D warnings
+      - name: Test Cargo update handoff
+        shell: powershell
+        run: ./scripts/test-cargo-update.ps1
+      - name: Install both default binaries and check the matching worker
         shell: pwsh
         run: |
-          $fixture = Join-Path $env:RUNNER_TEMP ('rproj-notices-' + [Guid]::NewGuid().ToString('N'))
-          ./scripts/test-desktop-notices.ps1 -Writer ./scripts/write-desktop-notices.ps1 -FixtureRoot $fixture
-          ./scripts/test-desktop-notice-archive.ps1 -FixtureRoot $fixture
-      - name: Build and smoke-check the portable distribution
-        id: portable
-        shell: pwsh
-        run: ./scripts/package-desktop.ps1 -Toolchain '1.99.0'
-      - name: Preserve the portable archive and checksums
-        uses: actions/upload-artifact@v7
-        with:
-          name: rproj-desktop-windows-x86_64
-          path: |
-            ${{ steps.portable.outputs.archive }}
-            ${{ steps.portable.outputs.checksum }}
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
+          $root = Join-Path $env:RUNNER_TEMP 'rproj cargo install'
+          cargo +1.99.0 install --locked --debug --path . --root $root --target-dir target
+          if ($LASTEXITCODE) { throw 'Cargo install failed.' }
+          $check = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
+          if ($LASTEXITCODE -or $check.matching_cli -ne $true) { throw 'Missing or mismatched Cargo worker.' }
 
   badges:
     name: badge freshness
@@ -208,4 +199,4 @@ jobs:
           # unauthenticated limit is the whole reason this is a CI job
           # rather than a runtime feature - see src/steps/badge_check.rs.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: cargo test --locked -- --ignored badges_do_not_contradict_upstream --nocapture
+        run: cargo test --locked --no-default-features -- --ignored badges_do_not_contradict_upstream --nocapture

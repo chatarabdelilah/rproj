@@ -747,7 +747,7 @@ fn unsupported_worker_disables_only_composition_and_keeps_the_workbench(cx: &mut
             this.composition.accept_context(
                 id,
                 Err(
-                    "Composition editing is unavailable; use a matching portable distribution"
+                    "Composition editing is unavailable; install matching binaries with `cargo install rproj --locked`"
                         .into(),
                 ),
             );
