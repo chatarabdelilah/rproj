@@ -89,10 +89,19 @@ class FinalizationTests(unittest.TestCase):
 
     def test_preserve_legacy_tag(self):
         with self.assertRaisesRegex(ValueError, "Historical"):
-            self.run_release([REF, dict(TAG, tag="v" + VERSION)])
-        with self.assertRaisesRegex(ValueError, "elsewhere"):
-            self.run_release([REF, dict(TAG, tag="v" + VERSION,
-                                       object={"type": "commit", "sha": "wrong"})], False)
+            self.run_release([REF, None])
+        tag = dict(TAG, tag="v" + VERSION)
+        old = dict(PRERELEASE, tag_name="v" + VERSION, name="rproj v" + VERSION)
+        self.assertEqual(self.run_release([REF, None, [old], tag], False), [])
+        for responses in [
+            [REF, REF],
+            [REF, None, []],
+            [REF, None, [old, PRERELEASE]],
+            [REF, None, [dict(old, prerelease=False)], tag],
+            [REF, None, [old], dict(tag, object={"type": "commit", "sha": "wrong"})],
+        ]:
+            with self.subTest(responses=responses), self.assertRaises(ValueError):
+                self.run_release(responses, False)
 
     def test_block_draft_on_second_page(self):
         older = [{"tag_name": "0.1.0"}] * 100

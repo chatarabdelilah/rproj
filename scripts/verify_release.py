@@ -116,7 +116,7 @@ def check_tag(ref, commit, version):
             "Tag points elsewhere. Never move a shipped tag.")
 
 
-def existing_release(version):
+def existing_release(version, expected_tag):
     # The by-tag endpoint omits drafts. Recheck with write access before tagging.
     page = 1
     match = None
@@ -124,7 +124,7 @@ def existing_release(version):
         releases = github(f"releases?per_page=100&page={page}")
         for item in releases:
             if item["tag_name"] in (version, f"v{version}"):
-                require(not item["draft"] and item["tag_name"] == version and not match,
+                require(not item["draft"] and item["tag_name"] == expected_tag and not match,
                         "Conflicting draft, legacy or duplicate release")
                 match = item
         if len(releases) < 100:
@@ -134,20 +134,21 @@ def existing_release(version):
 
 def complete(version, commit, notes, finalize):
     legacy = github(f"git/ref/tags/v{version}", optional=True)
+    ref = github(f"git/ref/tags/{version}", optional=True)
     if legacy:
-        check_tag(legacy, commit, f"v{version}")
+        require(not ref, "Duplicate legacy and unprefixed tags")
         require(not finalize, "Historical v-prefixed tag exists. Refusing a duplicate.")
-        print("Historical tag preserved. Verification only.")
-        return
+        ref = legacy
 
-    tag_path = f"git/ref/tags/{version}"
-    release_path = f"releases/tags/{version}"
-    ref = github(tag_path, optional=True)
-    release = existing_release(version)
+    tag_name = f"v{version}" if legacy else version
+    tag_path = f"git/ref/tags/{tag_name}"
+    release_path = f"releases/tags/{tag_name}"
+    release = existing_release(version, tag_name)
+    require(not legacy or release, "Missing historical prerelease")
     require(ref or not release, "Release exists without its tag")
-    title = f"rproj {version}"
+    title = f"rproj {tag_name}"
     if ref:
-        check_tag(ref, commit, version)
+        check_tag(ref, commit, tag_name)
     elif finalize:
         tag = github("git/tags", {"tag": version, "message": title,
                                   "object": commit, "type": "commit"})
@@ -160,12 +161,12 @@ def complete(version, commit, notes, finalize):
         release = github(release_path)
         check_tag(github(tag_path), commit, version)
     if release:
-        require(release["tag_name"] == version and release["prerelease"]
+        require(release["tag_name"] == tag_name and release["prerelease"]
                 and not release["draft"] and not release["assets"]
                 and release["name"] == title
                 and release["body"].replace("\r\n", "\n").strip() == notes,
                 "Existing GitHub release differs. Investigate before retrying.")
-        print(f"Verified GitHub prerelease {version} at {commit}")
+        print(f"Verified GitHub prerelease {tag_name} at {commit}")
 
 
 def main():
