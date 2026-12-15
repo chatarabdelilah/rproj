@@ -4,13 +4,23 @@ rproj sets up Roblox development tools and helps you create and maintain Luau pr
 
 ## Install
 
-Install the CLI with Rust and Cargo:
+For Desktop and the CLI together, open [GitHub Releases](https://github.com/chatarabdelilah/rproj/releases). Choose the Windows x64 community installer when available, or use the [portable ZIP](#portable-cli-and-desktop-for-x64-windows).
+
+### Community installer for x64 Windows
+
+1. Download the file ending in `-community-setup.exe`. Windows may show **Unknown publisher**. Check the installer SHA-256 against an independently trusted copy before opening it.
+2. Run the installer for your Windows account. Open `%LOCALAPPDATA%\rproj\bin\rproj-desktop.exe` or run `rproj app` in a new terminal. The installer prepends its launchers to your user PATH and leaves Cargo's files in place.
+3. Use **Check for updates** in Desktop. When an update appears, select **Update rproj**, save drafts, stop Watch, and select **Restart to update**. Desktop checks a project-signed manifest before installing the matching Desktop and CLI.
+
+The community installer is experimental. The full in-app upgrade has not been tested in a Windows VM. Switching from a portable or older unpinned build requires a one-time manual installation.
+
+### CLI only
+
+Install with Rust and Cargo:
 
 ```powershell
 cargo install rproj
 ```
-
-For the desktop workbench, [download the portable Windows bundle](#portable-cli-and-desktop-for-x64-windows), extract it, and run `.\rproj.exe app` from the extracted folder.
 
 ## Quickstart
 

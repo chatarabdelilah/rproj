@@ -25,9 +25,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 **0.26.0 is the published alpha for the CLI, core library, and portable
 Windows desktop.** The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
 offers the matching Windows x64 Desktop and CLI worker in one ZIP with a SHA-256
-checksum. An unreleased [community installer](releasing.md#community-windows-updates)
-uses project-signed manifests for managed updates. A production key and
-Windows A-to-B acceptance are pending. It has no Windows publisher signature.
+checksum. The [0.27.0 candidate](releases/release-notes-0.27.0.md) adds a
+[community installer](releasing.md#community-windows-updates) with one pinned
+project key and no Windows publisher signature. The full Windows A-to-B
+upgrade remains unverified for this alpha.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
 [Release notes](releases/release-notes-0.26.0.md).
@@ -192,7 +193,7 @@ remains unverified. See the October 3 audit.
 ### 1. Establish The Baseline
 
 - Run formatting, ordinary tests, clippy, and locked packaging on a clean checkout.
-- Verify Windows stable and Rust 1.89 CI, tag/release/package alignment, and outstanding CodeRabbit findings.
+- Verify Windows stable and Rust 1.89 CI, tag/release/package alignment, and outstanding review findings.
 - Review ignored integration tests and architecture's manual-verification checklist. Historical passes are not evidence for the current candidate.
 - Record checks as passed, failed, or blocked with commands, versions, and prerequisites. Missing Studio or Open Cloud access is not a passing test.
 
@@ -218,7 +219,7 @@ Bring README instructions, architecture claims, test inventory, and troubleshoot
 
 Choose the version after the changes are known: a patch for compatible fixes, a minor alpha release for intentional behavior changes. A roadmap edit alone does not require Cargo publication.
 
-Pass the [release checklist](releasing.md), review CodeRabbit, merge, verify main CI, and remove merged branches. The owner runs `cargo publish --locked`; tags and the GitHub prerelease follow confirmed crates.io publication.
+Pass the [release checklist](releasing.md), address local review findings, merge, verify main CI, and remove merged branches. The owner runs `cargo publish --locked`. Tags and the GitHub prerelease follow confirmed crates.io publication.
 
 ## Shipped: T2 Home Navigation and Catalog Clarity
 

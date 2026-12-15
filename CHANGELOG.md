@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.0
+
+The Windows x64 community installer adds per-user Desktop and CLI launchers and project-signed update manifests. The portable ZIP and CLI-only Cargo installation remain available. [Release notes](docs/releases/release-notes-0.27.0.md).
+
 ## 0.26.0
 
 The Windows alpha bundles Desktop and the matching CLI in a portable ZIP. Desktop adds the RP monogram and **Copy output** to Activity. Background Watch and managed workers use `process-wrap` 11.0.0. [Release notes](docs/releases/release-notes-0.26.0.md).
