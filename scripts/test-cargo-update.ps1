@@ -21,16 +21,18 @@ try {
     New-Item -ItemType Directory -Path $bin -Force | Out-Null
     $env:CARGO_HOME = $root
     $env:CARGO_NET_OFFLINE = 'true'
-    $vendor = Join-Path $root 'vendor'
+    $registry = Join-Path $root 'fixture'
+    $index = Join-Path $registry 'index/rp/ro'
+    New-Item -ItemType Directory -Path $index -Force | Out-Null
     $config = @"
 [source.crates-io]
 replace-with = "fixture"
 [source.fixture]
-directory = $($vendor | ConvertTo-Json -Compress)
+local-registry = $($registry | ConvertTo-Json -Compress)
 "@
     [IO.File]::WriteAllText((Join-Path $root 'config.toml'), $config)
     function Add-FixtureVersion([string]$version) {
-        $package = Join-Path $vendor "rproj-$version"
+        $package = Join-Path $root "rproj-$version"
         New-Item -ItemType Directory -Path (Join-Path $package 'src/bin') -Force | Out-Null
         $manifest = @"
 [package]
@@ -48,9 +50,21 @@ fn main() {
 }
 '@
         [IO.File]::WriteAllText((Join-Path $package 'src/bin/rproj-desktop.rs'), $desktop)
-        [IO.File]::WriteAllText((Join-Path $package '.cargo-checksum.json'), '{"files":{},"package":null}')
         & $cargo generate-lockfile --offline --manifest-path (Join-Path $package 'Cargo.toml')
         if ($LASTEXITCODE) { throw 'Fixture lockfile failed' }
+        $archive = Join-Path $registry "rproj-$version.crate"
+        tar.exe -czf $archive -C $root "rproj-$version"
+        if ($LASTEXITCODE) { throw 'Fixture archive failed' }
+        $entry = [ordered]@{
+            name = 'rproj'
+            vers = $version
+            deps = @()
+            cksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+            features = @{}
+            yanked = $false
+            links = $null
+        } | ConvertTo-Json -Depth 4 -Compress
+        [IO.File]::AppendAllText((Join-Path $index 'rproj'), "$entry`n", [Text.UTF8Encoding]::new($false))
     }
     [IO.File]::WriteAllText($tracking, '{"installs":{}}')
     Assert-Refusal 'registration changed'
