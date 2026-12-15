@@ -7,6 +7,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: Also run shared core tests and Clippy on macOS
+        type: boolean
+        default: false
   # Weekly, for the badge-freshness job at the bottom. Nothing else uses
   # it: the build and test jobs are deterministic given the lockfile, so
   # running those on a timer would only ever report Actions outages.
@@ -32,7 +37,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Keep hosted macOS runner queues off the automatic CI path.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
