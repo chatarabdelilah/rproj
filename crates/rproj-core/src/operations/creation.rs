@@ -3,12 +3,12 @@ use crate::creation::protocol::*;
 
 impl WorkbenchClient {
     pub fn creation_context(&self) -> Result<CreationContext> {
-        let text = query(&self.worker, &[WORKER_FLAG, "creation-context"], None).context("Creation is unavailable; use the matching desktop and CLI from one portable distribution")?;
+        let text = query(&self.worker, &[WORKER_FLAG, "creation-context"], None).context("Creation is unavailable; install the matching desktop and CLI with `cargo install rproj --locked`")?;
         let context: CreationContext =
             serde_json::from_str(&text).context("Invalid creation context")?;
         ensure!(
             context.protocol == CREATION_PROTOCOL,
-            "Unsupported creation protocol; use a matching portable distribution"
+            "Unsupported creation protocol; install matching binaries with `cargo install rproj --locked`"
         );
         ensure!(
             context.environment.projects_root.is_absolute(),

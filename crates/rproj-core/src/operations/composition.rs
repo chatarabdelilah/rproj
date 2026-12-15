@@ -9,7 +9,7 @@ impl WorkbenchClient {
         let text = query(&self.worker, &[WORKER_FLAG, "composition-context"], Some(&project)).map_err(|error| {
             let reason = format!("{error:#}");
             if reason.contains("unknown workbench operation") {
-                anyhow::anyhow!("Composition editing is unavailable; use the matching desktop and CLI from one portable distribution: {reason}")
+                anyhow::anyhow!("Composition editing is unavailable; install the matching desktop and CLI with `cargo install rproj --locked`: {reason}")
             } else {
                 anyhow::anyhow!("Cannot read project composition: {reason}")
             }
@@ -18,7 +18,7 @@ impl WorkbenchClient {
             serde_json::from_str(&text).context("Invalid composition context")?;
         ensure!(
             context.protocol == COMPOSITION_PROTOCOL && context.project == project,
-            "Unsupported composition worker or mismatched project; use a matching portable distribution"
+            "Unsupported composition worker or mismatched project; install matching binaries with `cargo install rproj --locked`"
         );
         Ok(context)
     }

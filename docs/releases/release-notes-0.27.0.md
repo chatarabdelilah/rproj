@@ -1,19 +1,25 @@
 # rproj 0.27.0
 
-This alpha adds a Windows x64 community installer for Desktop and its matching CLI. Both include the updated core library.
+Cargo now installs Desktop and the CLI together on Windows. The two
+executables sit side by side and include the matching core library.
 
-## Install on Windows
+```powershell
+cargo install rproj
+rproj app
+```
 
-1. Download `rproj-0.27.0-windows-x86_64-community-setup.exe`. Windows may show **Unknown publisher** because this installer has no Authenticode signature. Verify its SHA-256 against an independently trusted copy before running it.
-2. Open the installer once, including if you previously used the portable ZIP. It adds the launchers to the front of your user PATH. Existing Cargo files stay in place.
-3. Open `%LOCALAPPDATA%\rproj\bin\rproj-desktop.exe` or run `rproj app` in a new terminal.
+Use Rust 1.99 or newer with MSVC and the Windows SDK. To build only the
+CLI, run `cargo install rproj --locked --no-default-features` with Rust 1.89
+or newer. Close any running copies before switching from an older version.
+If an older launcher opens, check `where.exe rproj` and put Cargo's bin
+directory first on your user PATH.
 
-For future releases, use **Check for updates** and select **Update rproj** when a newer version appears. Desktop verifies the project signature and installer hash. Save drafts, finish active work and stop Watch before choosing **Restart to update**.
+Desktop checks crates.io for new versions. Select **Update rproj**, save
+drafts, finish active work, stop Watch and choose **Restart to update**.
+Cargo compiles the chosen release before Desktop reopens. A live upgrade
+between published versions remains unverified.
 
-**Experimental update support.** The full Windows A-to-B upgrade was skipped for this alpha. The first release trusts one project key. Losing that key would require a manual reinstall. There is no automatic uninstaller.
+This release has no Windows installer or ZIP. The previous 0.26.0 ZIP
+does not update itself. Install through Cargo once to switch.
 
-## Other options
-
-For portable use, extract `rproj-0.27.0-windows-x86_64.zip` and keep both executables together. Portable copies open the release page for updates. `cargo install rproj` installs the CLI only.
-
-The release updates `serde_json` to 1.0.157 and replaces four yanked dependency versions. The workspace audit found zero vulnerabilities and nine maintenance warnings.
+The workspace uses `serde_json` 1.0.157 and replaces four yanked dependency versions.

@@ -2,7 +2,7 @@
 
 ## 0.27.0
 
-The Windows x64 community installer adds per-user Desktop and CLI launchers and project-signed update manifests. The portable ZIP and CLI-only Cargo installation remain available. [Release notes](docs/releases/release-notes-0.27.0.md).
+Cargo installs Desktop and the CLI together. Desktop can update the pair through Cargo. Use `--no-default-features` for the CLI alone. [Release notes](docs/releases/release-notes-0.27.0.md).
 
 ## 0.26.0
 

@@ -1,13 +1,9 @@
 # Releasing rproj
 
-The [0.27.0 candidate](releases/release-notes-0.27.0.md) uses the community
-installer and a portable ZIP. The owner skipped the real-window Windows A-to-B
-test for this alpha. Record it as unverified. Use the primary key alone with
-`./scripts/package-desktop.ps1 -CommunityKeyName alpha1`. Its public key
-fingerprint (SHA-256 of the uncompressed 65-byte point) is
-`50bfa89c5321d98fe194333ff8384224780007613bc4db563ab3078361e36f83`.
-Check it against the one key in the packaged `build.json`. Do not regenerate
-the key for subsequent releases.
+The [0.27.0 candidate](releases/release-notes-0.27.0.md) ships through Cargo only.
+The `rproj` package contains the CLI and Desktop targets. Both link the
+matching `rproj-core`. Discard the previous installer and ZIP release plan.
+The live crates.io A-to-B update remains unverified.
 
 The published baseline is **0.26.0, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
@@ -112,68 +108,20 @@ Cargo's cached local-registry source from an earlier archive. Use a fresh
 `--target-dir target/package-check-<unique-name>` when rechecking changed archives;
 CI uses its run identity. This does not require publishing or changing versions.
 
-## Community Windows updates
+## Cargo distribution
 
-The community channel uses a project key at no certificate cost. Windows can
-show an unknown publisher warning. The first installer is a trust decision.
-Download it from the official release and check its SHA-256 against a value
-obtained independently. A checksum on the same release detects corruption
-but cannot authenticate a compromised release. Existing portable and unpinned
-installs require a one-time manual installation. Cargo remains CLI-only.
-
-1. On a protected Windows signing account with PowerShell 7.2 or newer, run
-   `./scripts/new-windows-update-key.ps1 -Name alpha1` once. Record the printed
-   public key. The private P-256 key stays in the user's Windows CNG store.
-   Code running as that user can sign releases. Keep untrusted builds off
-   that account. Use a second protected account or machine to create a
-   recovery key and transfer only its public value.
-2. From a clean, reviewed release commit with Inno Setup 6 installed, use
-   the single-key command at the top of this file for 0.27.0. For a later
-   release adding a recovery key, run
-   `./scripts/package-desktop.ps1 -CommunityKeyName alpha1 -AdditionalUpdateKey <recovery-public-key>`.
-   Check the public keys in the bundle's `build.json` against the recorded
-   values. Never mix Authenticode pins with this build. For planned rotation,
-   ship both keys before switching signers. Losing all authorized keys requires
-   a new manual install. A compromised key can authorize malicious updates.
-3. Unless a release-specific exception is recorded above, complete [Windows acceptance](windows-install-acceptance.md)
-   using disposable signing keys and an isolated test release feed. After
-   verifying both Cargo archives and the matching tag, attach
-   `rproj-<version>-windows-x86_64-community-setup.exe`, its `.sha256` and
-   `.manifest.json` sidecars from `target/desktop-dist` to the alpha prerelease.
-   Retain the portable ZIP. Label the community download as unsigned by Windows.
-
-Desktop verifies the manifest's fixed-width ECDSA P-256/SHA-256 signature
-over UTF-8 `rproj-community-alpha-v1\n<exact installer filename>\n<lowercase SHA-256>\n`
-with LF line endings. The filename comes from the selected newer release.
-The installer digest and product/version are checked before restart and again
-under a read lock before execution. Release metadata can hide updates or
-advertise a broken download. It cannot provide new trusted keys.
+Use Rust 1.99 or newer on Windows with MSVC and the Windows SDK. Check that
+the packaged `rproj` source contains the Desktop modules, icon resources
+and build script. The core archive must include the Cargo update helper.
+Run `cargo install --locked --path . --root <empty-test-root>` and verify
+both executables under its `bin` directory with `rproj.exe --version` and
+`rproj-desktop.exe --self-check`. Test CLI-only builds with
+`--no-default-features` on Rust 1.89. Run Desktop tests with
+`cargo test --locked --features desktop-tests --bin rproj-desktop`.
+Run `scripts/test-cargo-update.ps1` under Windows PowerShell for the isolated
+handoff checks. See [native acceptance](windows-install-acceptance.md).
 
 ## Proportionate verification
-
-Run the **Windows release candidate** workflow on `main` with the full SHA of
-a commit that includes the workflow to prepare an unsigned installer for
-testing. The workflow verifies the portable artifact from a successful push CI
-run for that commit and uses the
-installer source from the same commit. Download the portable ZIP, unsigned
-installer, and their checksums from the workflow run. These artifacts expire
-after 14 days. Treat artifacts in the public repository as shareable downloads.
-The workflow has read-only repository permissions and does not publish a release.
-
-Build the signed Windows installer from a clean release checkout by running
-`./scripts/package-desktop.ps1 -SignedInstaller -SigningCertificateThumbprint
-<certificate-thumbprint>` on Windows. Install Inno Setup 6 and the Windows SDK
-SignTool on the signing host. Supply the comma-separated SHA-256 hashes of the
-authorized publisher certificates in `RPROJ_WINDOWS_PUBLISHER_PINS` before
-building. Include both certificates in a release that precedes a signing
-certificate rotation. Keep the private signing key outside the repository.
-
-After verifying Cargo publication and the matching tag, attach the signed
-`rproj-<version>-windows-x86_64-setup.exe` and its `.sha256` to the matching
-GitHub prerelease. Attach release assets to a test prerelease for the
-[Windows A-to-B acceptance](windows-install-acceptance.md) before making the
-installer the public Windows download. The portable package remains available
-for development and VM testing.
 
 During implementation, run focused tests for the changed behavior and its callers. Run the ordinary suite, formatting, and clippy before the runtime PR is ready. Capture summaries and failures rather than repeatedly loading successful test output. Wait for CI state changes instead of frequent unchanged polling.
 
@@ -223,10 +171,6 @@ cargo publish --locked -p rproj
 
 `--locked` requires Cargo to use the exact dependency versions in `Cargo.lock`; publication fails instead of silently resolving a newer dependency graph than the one tested.
 
-Do not run these commands on the transition branch at the published 0.22.0
-baseline. Prepare the next coordinated version first. Desktop ZIP distribution
-is separate from Cargo CLI installation; the owner still performs publication.
-
 Do not create the version tag before crates.io accepts the package. A failed publication must leave no public tag claiming that the version shipped.
 
 ## Tag and GitHub release
@@ -248,11 +192,6 @@ git push origin "v$version"
 gh release create "v$version" --verify-tag --notes-file $notes --prerelease --title "rproj v$version"
 ```
 
-For a portable-only Windows release, use the portable artifact from successful
-push CI for the verified release commit. Check the ZIP's SHA-256 and the
-embedded `build.json` source commit, version, and clean status. Stage the same
-ZIP bytes as `rproj-<version>-windows-x86_64.zip` and write a SHA-256 sidecar
-with the staged filename. Upload both files to the prerelease created above.
-Keep the unsigned installer candidate for testing.
+Publish the GitHub prerelease as release notes only. Do not attach installer or ZIP assets.
 
 Verify that the GitHub release points to the same commit as the tag, remains marked as a prerelease throughout the alpha phase, and that crates.io reports the selected version as current.

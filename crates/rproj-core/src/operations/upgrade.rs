@@ -18,7 +18,7 @@ impl WorkbenchClient {
         let text = query(&self.worker, &[WORKER_FLAG, "upgrade-context"], Some(&project)).map_err(|error| {
             let reason = format!("{error:#}");
             if reason.contains("unknown workbench operation") {
-                anyhow::anyhow!("Upgrade editing is unavailable; use the matching desktop and CLI from one portable distribution: {reason}")
+                anyhow::anyhow!("Upgrade editing is unavailable; install the matching desktop and CLI with `cargo install rproj --locked`: {reason}")
             } else {
                 anyhow::anyhow!("Cannot read project upgrade: {reason}")
             }
@@ -27,7 +27,7 @@ impl WorkbenchClient {
             serde_json::from_str(&text).context("Invalid upgrade context")?;
         ensure!(
             context.protocol == UPGRADE_PROTOCOL && context.project == project,
-            "Unsupported upgrade worker or mismatched project; use a matching portable distribution"
+            "Unsupported upgrade worker or mismatched project; install matching binaries with `cargo install rproj --locked`"
         );
         Ok(context)
     }

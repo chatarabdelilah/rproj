@@ -1,10 +1,9 @@
 use std::{env, path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/rproj.ico");
-    println!("cargo:rerun-if-changed=assets/rproj.rc");
-    println!("cargo:rerun-if-changed=assets/compile-icon.ps1");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
+    println!("cargo:rerun-if-changed=crates/rproj-desktop/assets");
+    if env::var_os("CARGO_FEATURE_DESKTOP").is_none()
+        || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
         || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
     {
         return;
@@ -19,7 +18,7 @@ fn main() {
             "-ExecutionPolicy",
             "Bypass",
             "-File",
-            "assets/compile-icon.ps1",
+            "crates/rproj-desktop/assets/compile-icon.ps1",
         ])
         .arg(&resource)
         .status()

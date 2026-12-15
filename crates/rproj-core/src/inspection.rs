@@ -905,8 +905,16 @@ fn find_executable(alias: &str) -> Option<PathBuf> {
     } else {
         vec![""]
     };
-    for directory in std::env::split_paths(&path).filter(|directory| directory.is_absolute()) {
-        for suffix in &suffixes {
+    find_on_path(&path, alias, &suffixes)
+}
+
+pub(crate) fn find_on_path(
+    path: &std::ffi::OsStr,
+    alias: &str,
+    suffixes: &[&str],
+) -> Option<PathBuf> {
+    for directory in std::env::split_paths(path).filter(|directory| directory.is_absolute()) {
+        for suffix in suffixes {
             let candidate = directory.join(format!("{alias}{suffix}"));
             if executable_file(&candidate) {
                 return Some(candidate);

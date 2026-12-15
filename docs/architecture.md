@@ -25,15 +25,16 @@ projects can be maintained with these tools independently of rproj.
 Bare `rproj` prints usage. `rproj app [path]` opens the Windows desktop workbench,
 and `rproj configure project` opens its Project Template editor.
 `rproj info [key]` prints the catalog or one named entry. The
-[app launcher](../src/commands/app.rs) locates the matching desktop. The portable
-bundle includes both the CLI and desktop. The [CLI definition](../src/cli.rs)
-specifies the direct command arguments.
+[app launcher](../src/commands/app.rs) starts the Desktop binary beside
+the CLI. Both targets belong to the same Cargo package. The `desktop`
+feature is enabled by default. CLI-only builds opt out of GPUI with
+`--no-default-features`.
 
-The [Windows launchers](../scripts/windows-launcher.rs) share an active bundle
-pointer. For managed community builds, [core](../crates/rproj-core/src/managed_install/upgrade.rs)
-checks the release manifest against an embedded public key. Desktop checks
-drafts, operations and Watch before restart. The installer validates the new
-worker before switching the pointer and retains the previous bundle.
+[Core](../crates/rproj-core/src/self_update.rs) checks the crates.io index
+and verifies that Cargo tracks both binaries at the current version. Desktop
+checks drafts, active work and Watch before it exits. The Windows helper
+holds the Watch locks during Cargo installation, runs the matching worker
+self-check and reopens Desktop. Cargo controls replacement and tracking.
 
 ### Machine Setup and project creation
 
@@ -138,11 +139,11 @@ write fails. See [file replacement](../src/file_replace.rs) and
 on stable and Rust 1.89, and shared core tests and Clippy checks on Linux and
 macOS. CI verifies the Cargo packages and the official Wally Package Types
 binary on Linux. The Windows desktop job uses Rust 1.99.0 for automated
-checks and a portable package smoke test.
+checks and an isolated Cargo install of both binaries.
 
 Source tests cover command behavior and worker and filesystem boundaries.
 Desktop tests cover workflow state and headless interaction. Real Windows
-focus, clipboard delivery, browser handoff, and installer interactions need
+focus, clipboard delivery, browser handoff, and update interactions need
 real-window evidence. The default test matrix leaves ignored installed-tool
 cases out. See the [release audit](archive/release-audit.md) for dated evidence
 and the [roadmap](plan.md#current-state) for the acceptance cadence.

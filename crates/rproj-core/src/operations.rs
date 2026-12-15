@@ -144,7 +144,7 @@ impl WorkbenchClient {
         let version = query(&worker, &["--version"], None)?;
         ensure!(
             version.trim() == concat!("rproj ", env!("CARGO_PKG_VERSION")),
-            "Desktop and CLI versions differ; install both from the same portable archive"
+            "Desktop and CLI versions differ; run `cargo install rproj --locked` to install both"
         );
         Ok(Self {
             worker,
