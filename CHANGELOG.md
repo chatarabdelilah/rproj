@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Require Rust 1.100.1 for both Desktop and CLI-only installs so Cargo can
+  reject older compilers before building GPUI. `rproj-core` still supports Rust 1.89.
+
 ## 0.28.0
 
 - Check the Windows SDK and Cargo build readiness before restarting Desktop for an update.

@@ -145,7 +145,8 @@ and build script. The core archive must include the Cargo update helper.
 Run `cargo install --locked --path . --root <empty-test-root>` and verify
 both executables under its `bin` directory with `rproj.exe --version` and
 `rproj-desktop.exe --self-check`. Test CLI-only builds with
-`--no-default-features` on Rust 1.89. Run Desktop tests with
+`--no-default-features` on the same minimum Rust version as Desktop. Test
+`rproj-core` separately on Rust 1.89. Run Desktop tests with
 `cargo test --locked --features desktop-tests --bin rproj-desktop`.
 Run `scripts/test-cargo-update.ps1` under Windows PowerShell for the isolated
 handoff checks. See [native acceptance](windows-install-acceptance.md).

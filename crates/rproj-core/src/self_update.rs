@@ -55,7 +55,7 @@ fn latest(index: &str, current: &Version) -> Result<Option<Release>> {
     let Some((version, declared)) = newest else {
         return Ok(None);
     };
-    // The package also supports CLI-only builds with an older compiler.
+    // Older releases declared only the CLI minimum in the crates.io index.
     let mut minimum_rust = Version::new(1, 100, 1);
     if let Some(mut value) = declared {
         if value.matches('.').count() == 1 {

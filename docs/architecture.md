@@ -147,13 +147,14 @@ write fails. See [file replacement](../src/file_replace.rs) and
 ## 4. Verification
 
 [Repository CI](../.github/workflows/ci.yml) runs Windows CLI and core checks
-on stable and Rust 1.89, and shared core tests and Clippy checks on Linux.
+on stable and Rust 1.100.1. It also tests the shared core on Windows with
+Rust 1.89 and runs core tests and Clippy on Linux.
 While hosted ARM runners are scarce, macOS shared core checks are manual
 only. Select the macOS option in **Run workflow** to include them. Pushes,
 pull requests, schedules and default manual runs omit macOS.
 CI verifies the Cargo packages on Windows and the official Wally Package Types
-binary on Linux. The Windows desktop job uses Rust 1.100.1 for automated
-checks and an isolated Cargo install of both binaries.
+binary on Linux. The Windows desktop job verifies that its compiler matches
+the `rproj` manifest minimum before installing both binaries in isolation.
 
 Source tests cover command behavior and worker and filesystem boundaries.
 Desktop tests cover workflow state and headless interaction. Real Windows
