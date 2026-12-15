@@ -193,6 +193,15 @@ for the final branch. Follow the [review rules](../AGENTS.md#code-review-rules)
 and record the fallback and disposition of findings in the PR. Other errors
 need diagnosis. A failed review does not satisfy this check.
 
+On Windows, a nested Codex process can fail to launch Git and still exit
+with code 0. Read its verdict. If it could not inspect the changes, generate
+the complete diff in the parent shell and pipe the review instructions,
+applicable path rules, supporting source and diff into `codex review -`.
+Use `git diff --no-color main...HEAD` for the clean final branch. For
+uncommitted work include staged, unstaged and relevant untracked files.
+Check the scope for secrets before sending it. Record the reviewed SHA and
+any input limitations. Rerun if the review missed part of the diff.
+
 The repository configuration keeps GitHub PR reviews opt-in: add
 `coderabbit:review` to a ready PR description when a remote review is wanted.
 It disables incremental reviews, automatic request-change workflow, generated AI

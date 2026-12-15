@@ -23,6 +23,8 @@ not just context from an earlier chat.
   a rate limit or exhausted quota, use `codex review --uncommitted` or
   `codex review --base main` for the same scope immediately. Record the
   fallback and findings in the PR. An incomplete review never counts as a pass.
+  Read the verdict even on exit code 0. If the Windows reviewer cannot start
+  Git, follow the [direct diff procedure](docs/releasing.md#local-review).
   Inspect small documentation-only corrections directly.
 - Fix shared problems at the source using existing configuration and tool
   discovery. Report missing required values clearly and preserve intentional,
