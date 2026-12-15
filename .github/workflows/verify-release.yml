@@ -1,0 +1,65 @@
+name: Verify release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact published Cargo version (no v prefix)
+        required: true
+        type: string
+      commit:
+        description: Reviewed main commit (full lowercase SHA)
+        required: true
+        type: string
+      finalize:
+        description: Create the annotated tag and GitHub alpha prerelease
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: verify-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_COMMIT: ${{ inputs.commit }}
+
+jobs:
+  verify-release:
+    name: verify-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: exit 1
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 scripts/verify_release.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  finalize-release:
+    name: finalize-release
+    needs: verify-release
+    if: inputs.finalize && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck publication and create missing release objects
+        run: python3 scripts/verify_release.py --finalize
+        env:
+          GH_TOKEN: ${{ github.token }}

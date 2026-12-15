@@ -96,7 +96,10 @@ The owner published **0.20.0** on October 6, 2026, after [PR #75](https://github
 The owner published **0.19.1** on October 4, 2026, after [PR #53](https://github.com/chatarabdelilah/rproj/pull/53)'s reviewed-head and merged-main CI passed. Registry checksum `be193ef19a8277f78d788bb9494834d91ba3146d7d7a6daf1d32e7f854cdb210`, archive Git identity, annotated tag and GitHub prerelease match the clean release commit `957a0aa67fa679dca4194e6fd3c739594c409dc6`. Fresh-machine installation acceptance remains unverified.
 
 1. Establish scope from verified defects and approved changes. Test-only and documentation-only changes do not require a version bump or Cargo publication.
-2. Update the version and current-state documentation on a release branch when preparing an actual package release.
+2. Check semantic version progression, including alpha suffixes. Align both
+   Cargo manifests, the exact core dependency, Cargo.lock and current docs.
+   Add a minimal `## X.Y.Z` heading and concise user-facing bullets to
+   CHANGELOG.md plus dedicated release notes. Never add a 0.0.0 entry.
 3. Run `cargo fmt --all --check`, `cargo test --locked`, and `cargo clippy --locked --all-targets -- -D warnings`.
    Run `cargo audit` from the workspace root to check the release candidate's
    `Cargo.lock` against the RustSec advisory database. Resolve reported
@@ -104,8 +107,13 @@ The owner published **0.19.1** on October 4, 2026, after [PR #53](https://github
    with the candidate's residual risks.
 4. Run applicable ignored/live tests serially on a deliberately provisioned environment. Record commands, tool versions, outcomes, and missing prerequisites. Skipped tests are not passes; follow [the roadmap's workflow coverage](plan.md).
 5. Run `cargo package --locked -p rproj-core -p rproj` and inspect both packaged file lists. Cargo verifies the interdependent archives using its local registry overlay; no publication is needed for this check.
-6. Push a pull request, inspect review findings, and verify Windows stable, Rust 1.89, and package CI. Address findings or document why they do not apply.
-7. Merge into `main`, push, and verify main CI. Remove merged local and remote branches only after checking their work is preserved. Do not delete unmerged experiments as if they were merged.
+   Before merging, also run
+   `cargo publish --dry-run --locked -p rproj-core -p rproj` on the clean
+   candidate with the release toolchain. Record both package and dry-run
+   results. Only the owner may run publication without `--dry-run`.
+6. Open `Prepare release X.Y.Z` with the exact version and concise verification
+   evidence. Complete local review, address feedback and verify all applicable CI.
+7. Squash merge the reviewed head into `main` and verify main CI. Remove merged local and remote branches only after checking their work is preserved. Do not delete unmerged experiments as if they were merged.
 8. Request publication only with a ready candidate, clean checkout, and recorded residual risks. The repository owner performs Cargo publication, not the agent.
 
 During development, repeated multi-crate packaging at the same version can reuse
@@ -156,7 +164,7 @@ Check the scope for secrets before sending it. Record the reviewed SHA and
 any input limitations. Rerun if the review missed part of the diff.
 
 The repository configuration keeps GitHub PR reviews opt-in: add
-`coderabbit:review` to a ready PR description when a remote review is wanted.
+`coderabbit:review` to a ready PR description only with explicit owner permission.
 It disables incremental reviews, automatic request-change workflow, generated AI
 prompts, web search, and chat replies. These limits keep the review signal focused
 and do not replace required local checks or CI. Skip automated review for a
@@ -180,23 +188,46 @@ Do not create the version tag before crates.io accepts the package. A failed pub
 
 ## Tag and GitHub release
 
-After the matching version is visible on crates.io:
+Use [Verify release](../.github/workflows/verify-release.yml) on `main` after
+the owner publishes both crates. The agent dispatches and monitors this
+workflow. Only GitHub Actions creates tags and GitHub prereleases. This
+workflow has no Cargo publishing step or registry credentials.
 
-Download the published crate archive and inspect `.cargo_vcs_info.json`. Verify its
-Git SHA against the clean, reviewed release commit and manifest version. Create
-the annotated tag at that exact commit, not whichever commit happens to be HEAD.
-If publication and repository identity disagree, stop and investigate; never move
-a shipped tag. Use the selected candidate's dedicated release-notes file as the GitHub release body.
+1. Record the full reviewed main SHA and successful push CI run. Use the
+   exact Cargo version without a leading `v`, including any prerelease suffix.
+   Keep the release notes in `docs/releases/release-notes-<version>.md` at
+   that commit. Dispatch the read-only check first.
 
-```powershell
-$version = '<published version>'
-$publishedCommit = '<verified Git SHA from the published archive>'
-$notes = '<dedicated release-notes path>'
-git tag -a "v$version" $publishedCommit -m "rproj v$version"
-git push origin "v$version"
-gh release create "v$version" --verify-tag --notes-file $notes --prerelease --title "rproj v$version"
-```
+   ```powershell
+   $version = '<published version>'
+   $commit = '<40-character reviewed main SHA>'
+   gh workflow run verify-release.yml --ref main -f version=$version -f commit=$commit
+   ```
 
-Publish the GitHub prerelease as release notes only. Do not attach installer or ZIP assets.
+2. Check the run and its two SHA-256 values. The workflow requires the
+   commit in main's first-parent history, successful main CI, aligned
+   manifests and lockfile, a changelog heading and dedicated notes. Both
+   packages must be the latest non-yanked publications in the crates.io
+   index. Each archive must match its registry checksum, package name,
+   version, clean Git SHA and workspace path. The CLI must pin that core.
+   Wait for registry propagation if needed. Investigate any disagreement.
+3. After verification, dispatch with finalization enabled and monitor the
+   resulting run through completion.
 
-Verify that the GitHub release points to the same commit as the tag, remains marked as a prerelease throughout the alpha phase, and that crates.io reports the selected version as current.
+   ```powershell
+   gh workflow run verify-release.yml --ref main -f version=$version -f commit=$commit -F finalize=true
+   ```
+
+4. The write job repeats verification, creates the annotated tag at the
+   published commit and checks the notes-only GitHub alpha prerelease.
+   Confirm the tag target, notes and prerelease status. No ZIP or installer
+   assets are attached. Record both checksums and the release URL.
+
+If interrupted after tagging, rerun with the same inputs. A matching annotated
+tag can be reused and a matching prerelease needs no changes. Stop on any
+conflict. Never move a shipped tag, duplicate a historical `v` tag, or fall
+back to manual release creation. Fix workflow failures before retrying.
+
+Run `python -B scripts/test_verify_release.py` with Python 3.11+ for offline
+regression checks. A read-only workflow dispatch can also rehearse the
+archive checks against the current published pair without creating objects.

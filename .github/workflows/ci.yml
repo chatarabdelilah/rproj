@@ -136,6 +136,9 @@ jobs:
         with:
           key: package
 
+      - name: Test release verification and recovery offline
+        run: python -B scripts/test_verify_release.py
+
       # Builds the tarball AND compiles the crate from it, which is the
       # only check that catches a file excluded from the package but
       # needed by the build. A unique local registry path prevents Cargo
