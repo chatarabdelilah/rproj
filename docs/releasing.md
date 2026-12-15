@@ -1,11 +1,16 @@
 # Releasing rproj
 
-The [0.27.0 candidate](releases/release-notes-0.27.0.md) ships through Cargo only.
-The `rproj` package contains the CLI and Desktop targets. Both link the
-matching `rproj-core`. Discard the previous installer and ZIP release plan.
-The live crates.io A-to-B update remains unverified.
+The published baseline is **0.27.0, public alpha**. Both crates.io archives
+matched their registry checksums and the locally verified archives from clean
+commit `39144d07990c4ed1b7bc1adbabf8c7cbcc48d3b5`. The annotated tag and
+[GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
+match that commit. Cargo is the only distribution channel for this release.
+An isolated Windows install from crates.io with Rust 1.99 built both executables.
+Desktop's self-check confirmed its matching CLI. Live upgrades between
+published versions remain unverified. See the [release notes](releases/release-notes-0.27.0.md)
+and [release CI](https://github.com/chatarabdelilah/rproj/actions/runs/49502210330).
 
-The published baseline is **0.26.0, public alpha**. Both crates.io archives
+The previous published baseline was **0.26.0, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `038bf5daf81ac9048560e005454946985d34e4ed`. The annotated tag and the portable
 Windows x64 ZIP on the [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
