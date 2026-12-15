@@ -1,6 +1,14 @@
 # Releasing rproj
 
-The published baseline is **0.25.0, public alpha**. Both crates.io archives
+The published baseline is **0.26.0, public alpha**. Both crates.io archives
+matched their registry checksums and recorded clean commit
+`038bf5daf81ac9048560e005454946985d34e4ed`. The annotated tag and the portable
+Windows x64 ZIP on the [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
+match that commit. The downloaded ZIP matched its published SHA-256 checksum.
+See the [release notes](releases/release-notes-0.26.0.md) and
+[release CI](https://github.com/chatarabdelilah/rproj/actions/runs/46457387514).
+
+The previous published baseline was **0.25.0, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `b29e14d1ea0c434aad56a81f0289e5d732585e77`. The annotated tag and
 [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.25.0)
