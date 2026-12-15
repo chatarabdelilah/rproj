@@ -1,8 +1,5 @@
 $ErrorActionPreference = 'Stop'
 $output = $args[0]
-if (!$output -or ![IO.Path]::IsPathRooted($output)) {
-    throw 'An absolute output path is required for the Windows icon resource.'
-}
 $tool = Get-Command rc.exe -ErrorAction SilentlyContinue
 $compiler = if ($tool) { $tool.Source } else {
     $kit = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
@@ -14,6 +11,10 @@ $compiler = if ($tool) { $tool.Source } else {
         Select-Object -First 1
 }
 if (!$compiler) { throw 'The Windows SDK resource compiler (rc.exe) is required.' }
+if ($output -eq '--check-only') { return }
+if (!$output -or ![IO.Path]::IsPathRooted($output)) {
+    throw 'An absolute output path is required for the Windows icon resource.'
+}
 Push-Location -LiteralPath $PSScriptRoot
 try {
     & $compiler /nologo /fo $output rproj.rc

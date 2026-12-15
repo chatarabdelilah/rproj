@@ -24,9 +24,16 @@ For the CLI alone, use `cargo install rproj --locked --no-default-features`.
 ### Update rproj
 
 Desktop checks crates.io at startup and when you select **Check for updates**.
-For a crates.io install, choose **Update rproj**, save drafts, finish active
-work, stop Watch and choose **Restart to update**. Cargo builds the selected
-version and Desktop reopens. Keep Rust and the Windows build tools installed.
+For a crates.io install, choose **Update rproj**. Desktop checks the Windows SDK
+and builds a tiny offline program with Cargo. If a check fails, follow the
+guidance and retry. Desktop leaves your Rust toolchain unchanged.
+
+Save drafts, finish active work, stop Watch and choose **Restart to update**.
+The update window shows elapsed time and the last build activity Cargo reported.
+Some packages take several minutes. Desktop reopens after checking both programs.
+If the build fails and the original pair still works, use **Open log** and
+**Retry update** in Desktop. If verification fails, follow the repair
+instructions in the update window. Keep your original Cargo installation root.
 Let Cargo finish before signing out. If you force-close the progress window,
 Cargo may keep running. Wait for it to finish before starting Watch or retrying.
 Source builds can check versions but require a new source install.

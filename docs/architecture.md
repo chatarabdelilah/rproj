@@ -31,10 +31,21 @@ feature is enabled by default. CLI-only builds opt out of GPUI with
 `--no-default-features`.
 
 [Core](../crates/rproj-core/src/self_update.rs) checks the crates.io index
-and verifies that Cargo tracks both binaries at the current version. Desktop
-checks drafts, active work and Watch before it exits. The Windows helper
-holds the Watch locks during Cargo installation, runs the matching worker
-self-check and reopens Desktop. Cargo controls replacement and tracking.
+and verifies that Cargo tracks both binaries at the current version. The
+[readiness check](../crates/rproj-core/src/self_update/readiness.rs) runs
+from the installation root with the selected Cargo executable. A temporary
+offline build checks the higher of Desktop's Rust 1.99 requirement and the
+release's declared minimum. Desktop supplies its build script's SDK lookup.
+The probe cannot guarantee that every release dependency will compile.
+
+Desktop checks drafts, active work, teardown and Watch before exit. The
+Windows helper holds the Watch locks during Cargo installation. It drains
+Cargo diagnostics, reports the latest recognizable activity, and saves the
+first error and a bounded tail in `rproj-update.log` under the install root.
+Cargo controls replacement and tracking. After a failure, the helper only
+reopens the original pair if registration and the matching worker check pass.
+Desktop reads the local result before network discovery. A failed self-check
+leaves manual recovery in the helper. It never forces a reinstall.
 
 ### Machine Setup and project creation
 

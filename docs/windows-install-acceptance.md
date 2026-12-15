@@ -19,3 +19,26 @@ and which checks actually ran. Use an isolated user profile and install root.
 
 The automated fixture runs real Cargo against two tiny offline packages.
 Record live crates.io installation and real-window updates separately.
+
+## Updater acceptance after 0.27.0
+
+1. Run `scripts/test-cargo-update.ps1` under Windows PowerShell. It checks a
+   custom root, registration and Watch refusal, split progress, failed
+   compilation, diagnostics, the surviving pair, retry and repair guidance.
+   Add `-Window` on an interactive Windows machine to exercise the update
+   window and check that it relaunches the fixture Desktop after failure and
+   success.
+2. In an isolated candidate installation, simulate missing Cargo, an older
+   compiler, a failed link and missing SDK tools using child environment
+   overrides or fixtures. Confirm Desktop stays open with guidance. Restore
+   the working environment, retry and repeat the restart safeguards above.
+3. Check that progress names the latest activity and package when Cargo
+   supplies one. Observe elapsed time during quiet periods. Confirm no
+   percentage is shown. Check both versions after relaunch.
+4. Fail compilation after readiness. Verify **Open log** works while offline,
+   then restore connectivity and retry. Break pair verification separately.
+   Expect a selectable repair command for the original root if ownership is
+   clear. If launch alone fails, try **Reopen Desktop** without rebuilding.
+5. After the owner publishes the next version, upgrade an isolated 0.27.0
+   install from crates.io. This exercises the 0.27.0 helper and the new pair.
+   Record a live test of the new helper separately when a later release exists.

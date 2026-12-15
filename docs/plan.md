@@ -26,7 +26,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 Desktop and its matching CLI. Desktop uses Cargo for in-app updates.
 The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
 contains release notes only.
-Live upgrades between published versions remain unverified.
+Live upgrades between published versions remain unverified. After the next
+owner publication, test an isolated 0.27.0 upgrade using its embedded helper.
+The [new updater acceptance checks](windows-install-acceptance.md) require
+a starting build that includes the readiness and recovery changes.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
 [Release notes](releases/release-notes-0.27.0.md).

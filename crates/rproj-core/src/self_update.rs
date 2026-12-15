@@ -12,16 +12,29 @@ use std::{
 
 const INDEX: &str = "https://index.crates.io/rp/ro/rproj";
 
-pub type Release = Version;
+mod readiness;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Release {
+    pub version: Version,
+    minimum_rust: Version,
+}
+
+impl std::fmt::Display for Release {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.version.fmt(f)
+    }
+}
 
 #[derive(Deserialize)]
 struct Entry {
     name: String,
     vers: String,
     yanked: bool,
+    rust_version: Option<String>,
 }
 
-fn latest(index: &str, current: &Version) -> Result<Option<Version>> {
+fn latest(index: &str, current: &Version) -> Result<Option<Release>> {
     let mut newest = None;
     for line in index.lines().filter(|line| !line.is_empty()) {
         let entry: Entry = serde_json::from_str(line).context("Invalid crates.io index entry")?;
@@ -34,15 +47,30 @@ fn latest(index: &str, current: &Version) -> Result<Option<Version>> {
             && version.pre.is_empty()
             && version.build.is_empty()
             && &version > current
-            && newest.as_ref().is_none_or(|old| &version > old)
+            && newest.as_ref().is_none_or(|(old, _)| &version > old)
         {
-            newest = Some(version);
+            newest = Some((version, entry.rust_version));
         }
     }
-    Ok(newest)
+    let Some((version, declared)) = newest else {
+        return Ok(None);
+    };
+    // The package also supports CLI-only builds with an older compiler.
+    let mut minimum_rust = Version::new(1, 99, 0);
+    if let Some(mut value) = declared {
+        if value.matches('.').count() == 1 {
+            value.push_str(".0");
+        }
+        minimum_rust =
+            minimum_rust.max(Version::parse(&value).context("Invalid Rust requirement")?);
+    }
+    Ok(Some(Release {
+        version,
+        minimum_rust,
+    }))
 }
 
-pub fn discover() -> Result<Option<Version>> {
+pub fn discover() -> Result<Option<Release>> {
     let mut response = crate::release_http::get(INDEX, Duration::from_secs(10), 0)?;
     ensure!(
         response.status().is_success(),
@@ -109,29 +137,84 @@ pub fn installation_available() -> bool {
         .is_some()
 }
 
-pub fn take_result() -> Option<String> {
+#[derive(Deserialize)]
+pub struct Notice {
+    pub message: String,
+    pub retry: bool,
+    pub log: bool,
+}
+
+pub fn take_result() -> Option<Notice> {
     let root = install_root(&env::current_exe().ok()?).ok()?;
+    read_result(&root)
+}
+
+fn read_result(root: &Path) -> Option<Notice> {
+    use std::io::Read;
+    let read = |file: &Path| {
+        let mut bytes = Vec::new();
+        fs::File::open(file)?.take(8192).read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
+    };
+    let result = root.join("rproj-update-result.json");
+    if result.is_file() {
+        let bytes = read(&result).ok()?;
+        let _ = fs::remove_file(result);
+        return Some(serde_json::from_slice(&bytes).unwrap_or_else(|_| Notice {
+            message:
+                "Could not read the update result. Check the installed version and retry.".into(),
+            retry: true,
+            log: false,
+        }));
+    }
+    // The updater embedded in 0.27.0 writes a plain text result.
     let file = root.join("rproj-update-result.txt");
-    let message = fs::read_to_string(&file).ok()?;
+    let message = String::from_utf8_lossy(&read(&file).ok()?).into_owned();
     fs::remove_file(file).ok()?;
-    Some(message)
+    Some(Notice {
+        message,
+        retry: false,
+        log: false,
+    })
+}
+
+pub fn open_log() -> Result<()> {
+    let log = install_root(&env::current_exe()?)?.join("rproj-update.log");
+    ensure!(log.is_file(), "Update log is unavailable.");
+    let windows = env::var_os("SystemRoot").context("Missing Windows directory")?;
+    Command::new(Path::new(&windows).join("System32/notepad.exe"))
+        .arg(log)
+        .spawn()?;
+    Ok(())
+}
+
+fn powershell() -> Result<PathBuf> {
+    let windows = env::var_os("SystemRoot").context("Missing Windows directory")?;
+    Ok(Path::new(&windows).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
 }
 
 pub struct Prepared {
     root: PathBuf,
+    cargo: PathBuf,
     version: Version,
 }
 
-pub fn prepare(version: Version) -> Result<Prepared> {
+pub fn prepare(release: Release, sdk_check: &str) -> Result<Prepared> {
     let root = install_root(&env::current_exe()?)?;
-    cargo()?;
+    let cargo = cargo()?;
+    let version = release.version;
     ensure!(
         version.pre.is_empty()
             && version.build.is_empty()
             && version > Version::parse(env!("CARGO_PKG_VERSION"))?,
         "Expected a newer published rproj version"
     );
-    Ok(Prepared { root, version })
+    readiness::check(&root, &cargo, &release.minimum_rust, sdk_check)?;
+    Ok(Prepared {
+        root,
+        cargo,
+        version,
+    })
 }
 
 impl Prepared {
@@ -140,12 +223,11 @@ impl Prepared {
             install_root(&env::current_exe()?)? == self.root,
             "The Cargo installation changed. Reopen Desktop."
         );
-        let windows = env::var_os("SystemRoot").context("Missing Windows directory")?;
         let watch = directories::ProjectDirs::from("", "", "rproj")
             .context("Missing rproj data directory")?
             .data_local_dir()
             .join("watch");
-        Command::new(Path::new(&windows).join("System32/WindowsPowerShell/v1.0/powershell.exe"))
+        Command::new(powershell()?)
             .creation_flags(0x08000000)
             .current_dir(&self.root)
             .args([
@@ -155,7 +237,8 @@ impl Prepared {
                 &format!("{}\n{desktop_script}", include_str!("self_update.ps1")),
             ])
             .env_remove("PSModulePath")
-            .env("RPROJ_UPDATE_CARGO", cargo()?)
+            .env("RUSTUP_AUTO_INSTALL", "0")
+            .env("RPROJ_UPDATE_CARGO", self.cargo)
             .env("RPROJ_UPDATE_ROOT", &self.root)
             .env("RPROJ_UPDATE_WATCH", watch)
             .env("RPROJ_UPDATE_PARENT", std::process::id().to_string())
@@ -174,6 +257,28 @@ impl Prepared {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn consumes_failures_once_and_still_handles_the_legacy_updater() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("rproj-update-result.json");
+        fs::write(&file, "{").unwrap();
+        let broken = read_result(root).unwrap();
+        assert!(broken.retry && !broken.log && !file.exists());
+        fs::write(
+            &file,
+            r#"{"message":"Build failed","log":true,"retry":true}"#,
+        )
+        .unwrap();
+        let notice = read_result(root).unwrap();
+        assert!(notice.retry && notice.log);
+        assert_eq!(notice.message, "Build failed");
+        assert!(read_result(root).is_none());
+        fs::write(root.join("rproj-update-result.txt"), "Installed").unwrap();
+        assert_eq!(read_result(root).unwrap().message, "Installed");
+        assert!(read_result(root).is_none());
+    }
 
     #[test]
     fn cargo_can_be_on_path_with_a_separate_cache() {
@@ -199,10 +304,21 @@ mod tests {
         let newest = Version::new(0, 29, 0);
         assert_eq!(
             latest(&data, &Version::new(0, 27, 0)).unwrap(),
-            Some(newest.clone())
+            Some(Release {
+                version: newest.clone(),
+                minimum_rust: Version::new(1, 99, 0)
+            })
         );
         assert_eq!(latest(&data, &newest).unwrap(), None);
         assert!(latest("bad", &newest).is_err());
+        let entry = json!({"name":"rproj","vers":"0.32.0","yanked":false,"rust_version":"1.101"});
+        assert_eq!(
+            latest(&entry.to_string(), &newest)
+                .unwrap()
+                .unwrap()
+                .minimum_rust,
+            Version::new(1, 101, 0)
+        );
     }
 
     #[test]
