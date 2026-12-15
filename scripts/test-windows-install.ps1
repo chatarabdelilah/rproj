@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 param([string]$Toolchain = '1.99.0', [string]$Compiler)
 $ErrorActionPreference = 'Stop'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('rproj-install-fixture-' + [Guid]::NewGuid().ToString('N'))

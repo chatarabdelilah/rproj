@@ -52,21 +52,21 @@ mod tests {
 
     #[test]
     fn windows_signer_vector_binds_release_and_digest_and_supports_rotation() {
-        // Generated with scripts/windows-update-manifest.ps1 and an ephemeral CNG key.
-        let key = "04a55af164a3374d6560c7d07e44f87c2717735909b7069ae4f21aea366ad7872249442c34e9f01ee05a63308abcb8644db8e780d613626910671b5541026ccaf9";
-        let name = "rproj-0.27.0-windows-x86_64-community-setup.exe";
-        let body = r#"{"sha256":"abababababababababababababababababababababababababababababababab","signature":"4d0878e79b15b9d5a07fe936ba97edf45c8bb9cbd3a82faf21470f38fb59abd6300438ed4e7f4700b46361e172dc60f5dea8ff1496226e6fb300bd7c9012d4f9"}"#;
+        // Generated with package-desktop.ps1 -CommunityKeyName and a disposable CNG key.
+        let key = "04a6dc3c7225b088bce4131fe7ee03e801e9a475258d218916777673e238d74f87bf8e4ddb2d20437bad4394f752aaa6db26d99f359edcf2c6856c06ca6d1feb20";
+        let name = "rproj-0.26.0-windows-x86_64-community-setup.exe";
+        let body = r#"{"sha256":"ca0b1c7cc892015afe5b604afea207131dbd44d772498c063934d52fce6d4211","signature":"fea220e0e6a1b49cf43605387d51e5812ba24788db4632a55a23da13f047fce186dd8ea5254b1dd4c2ab65654803467b27b4b380db0921330fe319e1d364884a"}"#;
         let other = format!("04{}", "00".repeat(64));
         assert_eq!(
             verify(body, name, &format!("{other},{key}")).unwrap(),
-            "ab".repeat(32)
+            "ca0b1c7cc892015afe5b604afea207131dbd44d772498c063934d52fce6d4211"
         );
         for invalid in ["", "04", &other] {
             assert!(verify(body, name, invalid).is_err());
         }
-        assert!(verify(body, &name.replace("27", "28"), key).is_err());
-        assert!(verify(&body.replace("abab", "abcd"), name, key).is_err());
-        assert!(verify(&body.replace("4d08", "4d09"), name, key).is_err());
+        assert!(verify(body, &name.replace("26", "28"), key).is_err());
+        assert!(verify(&body.replace("ca0b", "ca0c"), name, key).is_err());
+        assert!(verify(&body.replace("fea2", "fea3"), name, key).is_err());
         assert!(verify(&body.replace("sha256", "url"), name, key).is_err());
     }
 }
