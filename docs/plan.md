@@ -1,6 +1,6 @@
 # rproj - Release Roadmap
 
-Updated December 15, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
+Updated December 16, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
 
 ## Direction
 
@@ -21,6 +21,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 - A library dependency must serve an approved feature. Availability alone is not a reason to embed a tool.
 
 ## Current State
+
+**[0.29.0](releases/release-notes-0.29.0.md) is the release candidate.**
+Desktop and CLI-only installs both require Rust 1.100.1 or newer.
+The shared library still supports Rust 1.89.
 
 **[0.28.0](releases/release-notes-0.28.0.md) is the published alpha.**
 On Windows, `cargo install rproj` builds Desktop and its matching CLI.
@@ -197,7 +201,7 @@ remains unverified. See the October 3 audit.
 ### 1. Establish The Baseline
 
 - Run formatting, ordinary tests, clippy, and locked packaging on a clean checkout.
-- Verify Windows stable and Rust 1.89 CI, tag/release/package alignment, and outstanding review findings.
+- Verify Windows stable, Rust 1.100.1 and core-only Rust 1.89 CI, tag/release/package alignment, and outstanding review findings.
 - Review ignored integration tests and architecture's manual-verification checklist. Historical passes are not evidence for the current candidate.
 - Record checks as passed, failed, or blocked with commands, versions, and prerequisites. Missing Studio or Open Cloud access is not a passing test.
 

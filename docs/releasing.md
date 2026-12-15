@@ -1,5 +1,11 @@
 # Releasing rproj
 
+The [0.29.0 candidate](releases/release-notes-0.29.0.md) raises the
+CLI-only Rust minimum to 1.100.1, matching Desktop. Both packages advance
+to the next minor version because this changes compiler compatibility.
+Use Rust 1.100.1 for packaging and publication. Verify the update from
+0.28.0 separately after publication.
+
 The published baseline is **0.28.0, public alpha**. Both crates.io archives
 record clean commit `8928821f3574e69d97721d05955060d38b682939` from
 [PR #264](https://github.com/chatarabdelilah/rproj/pull/264).
