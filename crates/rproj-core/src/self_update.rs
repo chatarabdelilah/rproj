@@ -90,14 +90,16 @@ fn install_root(exe: &Path) -> Result<PathBuf> {
 fn cargo() -> Result<PathBuf> {
     let home = env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| env::home_dir().map(|home| home.join(".cargo")))
-        .context("Cannot locate Cargo home")?;
-    let cargo = home.join("bin/cargo.exe");
-    ensure!(
-        cargo.is_absolute() && cargo.is_file(),
-        "Cargo is missing from the Cargo home bin directory. Update with `cargo install rproj --locked`."
-    );
-    Ok(cargo)
+        .or_else(|| env::home_dir().map(|home| home.join(".cargo")));
+    locate_cargo(&env::var_os("PATH").unwrap_or_default(), home.as_deref())
+        .context("Cannot find cargo.exe. Install Rust and restart Desktop.")
+}
+
+fn locate_cargo(path: &std::ffi::OsStr, home: Option<&Path>) -> Option<PathBuf> {
+    crate::inspection::find_on_path(path, "cargo", &[".exe"]).or_else(|| {
+        home.map(|dir| dir.join("bin/cargo.exe"))
+            .filter(|file| file.is_absolute() && file.is_file())
+    })
 }
 
 pub fn installation_available() -> bool {
@@ -172,6 +174,17 @@ impl Prepared {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn cargo_can_be_on_path_with_a_separate_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let exe = dir.path().join("cargo.exe");
+        fs::write(&exe, []).unwrap();
+        let path = env::join_paths([Path::new("."), dir.path()]).unwrap();
+        assert_eq!(locate_cargo(&path, Some(&cache)), Some(exe));
+        assert_eq!(locate_cargo(".".as_ref(), Some(&cache)), None);
+    }
 
     #[test]
     fn index_ignores_yanks_and_prereleases_and_never_downgrades() {
