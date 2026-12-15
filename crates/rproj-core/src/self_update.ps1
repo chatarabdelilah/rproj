@@ -46,7 +46,8 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress) {
         } finally { $build.Dispose() }
         $status = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0 -or $status.desktop_version -cne $to -or $status.matching_cli -ne $true) {
-            throw 'The updated pair failed its self-check. Run cargo install rproj --locked --force to repair it.'
+            $quotedRoot = $root.Replace("'", "''")
+            throw "The updated pair failed its self-check. Repair in PowerShell with cargo install rproj --locked --force --root '$quotedRoot'"
         }
     } finally {
         foreach ($lock in $locks) { $lock.Dispose() }
