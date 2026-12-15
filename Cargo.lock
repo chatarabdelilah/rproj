@@ -6393,6 +6393,7 @@ dependencies = [
  "rbx_reflection",
  "rbx_reflection_database",
  "rbx_types",
+ "ring",
  "same-file",
  "semver",
  "serde",

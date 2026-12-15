@@ -1,6 +1,6 @@
 # rproj - Release Roadmap
 
-Updated November 30, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
+Updated December 15, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
 
 ## Direction
 
@@ -25,8 +25,9 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 **0.26.0 is the published alpha for the CLI, core library, and portable
 Windows desktop.** The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
 offers the matching Windows x64 Desktop and CLI worker in one ZIP with a SHA-256
-checksum. The public installer and in-app installation of updates require
-trusted signing and signed upgrade acceptance.
+checksum. An unreleased [community installer](releasing.md#community-windows-updates)
+uses project-signed manifests for managed updates. A production key and
+Windows A-to-B acceptance are pending. It has no Windows publisher signature.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
 [Release notes](releases/release-notes-0.26.0.md).

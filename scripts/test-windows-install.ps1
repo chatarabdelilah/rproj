@@ -1,4 +1,4 @@
-#Requires -Version 7.0
+#Requires -Version 7.2
 param([string]$Toolchain = '1.99.0', [string]$Compiler)
 $ErrorActionPreference = 'Stop'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('rproj-install-fixture-' + [Guid]::NewGuid().ToString('N'))
@@ -121,7 +121,51 @@ fn main() {
         catch { $failure = $_.Exception.Message }
         if ($failure -notmatch $test.Error) { throw "Signature test did not reject the wrong $($test.Error)." }
     }
-    Write-Host 'Managed launchers, atomic activation, rollback on failure, lock contention, and retry passed.'
+    . (Join-Path $PSScriptRoot 'windows-update-manifest.ps1')
+    $signer = [Security.Cryptography.ECDsaCng]::new(256)
+    try {
+        $public = Get-RprojUpdatePublicKey $signer
+        if ($public -cnotmatch '^04[a-f0-9]{128}$') { throw 'Unexpected public key encoding.' }
+        $name = 'rproj-0.27.0-windows-x86_64-community-setup.exe'
+        $setup = Join-Path $fixture $name
+        $fixtureSource = Join-Path $fixture 'community.cs'
+        @'
+[assembly: System.Reflection.AssemblyProduct("rproj")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.27.0")]
+public class CommunityInstallerFixture {}
+'@ | Set-Content -LiteralPath $fixtureSource
+        & "$env:SystemRoot/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:library "/out:$setup" $fixtureSource
+        if ($LASTEXITCODE -ne 0) { throw 'Could not compile installer metadata fixture.' }
+        $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifest = New-RprojUpdateManifest $signer $name $hash | ConvertFrom-Json
+        $message = [Text.Encoding]::UTF8.GetBytes("rproj-community-alpha-v1`n$name`n$hash`n")
+        if ($manifest.sha256 -cne $hash -or !$signer.VerifyData($message, [Convert]::FromHexString($manifest.signature), [Security.Cryptography.HashAlgorithmName]::SHA256)) {
+            throw 'Manifest did not sign the expected release and hash.'
+        }
+    } finally { $signer.Dispose() }
+    function Test-CommunityInstaller([string]$Version, [bool]$Expected) {
+        $info = [Diagnostics.ProcessStartInfo]::new("$env:SystemRoot/System32/WindowsPowerShell/v1.0/powershell.exe")
+        $info.UseShellExecute = $false
+        $info.RedirectStandardError = $true
+        foreach ($arg in @('-NoProfile','-NonInteractive','-Command',(Get-Content -LiteralPath $verification -Raw))) { $info.ArgumentList.Add($arg) }
+        $info.Environment.Remove('PSModulePath') | Out-Null
+        $info.Environment.Remove('RPROJ_SETUP_PARENT') | Out-Null
+        $info.Environment.Remove('RPROJ_SETUP_PINS') | Out-Null
+        $info.Environment['RPROJ_SETUP'] = $setup
+        $info.Environment['RPROJ_SETUP_VERSION'] = $Version
+        $info.Environment['RPROJ_SETUP_SHA256'] = $manifest.sha256
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            $failure = $process.StandardError.ReadToEnd()
+            $process.WaitForExit()
+            if (($process.ExitCode -eq 0) -ne $Expected) { throw "Unexpected community verification result. $failure" }
+        } finally { $process.Dispose() }
+    }
+    Test-CommunityInstaller '0.27.0' $true
+    Test-CommunityInstaller '0.28.0' $false
+    [IO.File]::AppendAllText($setup, 'tampered')
+    Test-CommunityInstaller '0.27.0' $false
+    Write-Host 'Managed activation, rollback, retry and installer verification passed.'
 } finally {
     $env:LOCALAPPDATA = $previousLocal
     if (Test-Path -LiteralPath $fixture) {

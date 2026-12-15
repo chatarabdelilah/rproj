@@ -5,6 +5,8 @@ param(
     [ValidateSet('x86_64-pc-windows-msvc')]
     [string]$Target = 'x86_64-pc-windows-msvc',
     [switch]$SignedInstaller,
+    [ValidatePattern('\A[a-zA-Z0-9_-]+\z')][string]$CommunityKeyName,
+    [ValidatePattern('\A04[a-f0-9]{128}\z')][string]$AdditionalUpdateKey,
     [string]$SigningCertificateThumbprint
 )
 
@@ -37,6 +39,8 @@ if (-not [System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform([Syst
 }
 $repository = Split-Path -Parent $PSScriptRoot
 $previousEncodedFlags = $env:CARGO_ENCODED_RUSTFLAGS
+$previousKeys = $env:RPROJ_WINDOWS_UPDATE_KEYS
+$updateSigner = $null
 $buildFlags = if ($previousEncodedFlags) {
     $previousEncodedFlags
 } elseif ($env:RUSTFLAGS) {
@@ -45,10 +49,25 @@ $buildFlags = if ($previousEncodedFlags) {
 $env:CARGO_ENCODED_RUSTFLAGS = ($buildFlags.TrimEnd([char]31) + [char]31 + '-C' + [char]31 + 'target-feature=+crt-static').TrimStart([char]31)
 Push-Location -LiteralPath $repository
 try {
-    if ($SignedInstaller) {
+    $env:RPROJ_WINDOWS_UPDATE_KEYS = $null
+    if ($AdditionalUpdateKey -and !$CommunityKeyName) { throw 'An additional update key requires a community build.' }
+    if ($CommunityKeyName) {
+        if ($SignedInstaller -or $SigningCertificateThumbprint -or $env:RPROJ_WINDOWS_PUBLISHER_PINS) {
+            throw 'Choose either community manifest signing or Windows publisher signing.'
+        }
+        . (Join-Path $PSScriptRoot 'windows-update-manifest.ps1')
+        $key = [Security.Cryptography.CngKey]::Open("rproj-update-$CommunityKeyName")
+        try { $updateSigner = [Security.Cryptography.ECDsaCng]::new($key) } finally { $key.Dispose() }
+        $env:RPROJ_WINDOWS_UPDATE_KEYS = Get-RprojUpdatePublicKey $updateSigner
+        if ($AdditionalUpdateKey) {
+            $env:RPROJ_WINDOWS_UPDATE_KEYS += ',' + $AdditionalUpdateKey.ToLowerInvariant()
+        }
+    } elseif ($SignedInstaller) {
         if (!$SigningCertificateThumbprint -or $env:RPROJ_WINDOWS_PUBLISHER_PINS -notmatch '^[a-fA-F0-9]{64}(,[a-fA-F0-9]{64})*$') {
             throw 'A signing certificate thumbprint and RPROJ_WINDOWS_PUBLISHER_PINS (comma-separated SHA-256 certificate hashes) are required.'
         }
+    }
+    if ($SignedInstaller -or $CommunityKeyName) {
         $changes = & git status --porcelain
         if ($LASTEXITCODE -ne 0 -or $changes) { throw 'A signed installer requires a clean source checkout.' }
     }
@@ -119,6 +138,7 @@ try {
             [ordered]@{ name = $_; sha256 = (Get-FileHash -LiteralPath (Join-Path $bundle $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
         }
     }
+    if ($CommunityKeyName) { $build.update_keys = $env:RPROJ_WINDOWS_UPDATE_KEYS }
     [IO.File]::WriteAllText((Join-Path $bundle 'build.json'), ($build | ConvertTo-Json -Depth 5) + "`n", [Text.UTF8Encoding]::new($false))
     $archive = Join-Path $distribution ($label + '-' + $stamp + '.zip')
     # Crate archives often preserve 1970 timestamps; ZIP cannot represent them.
@@ -160,12 +180,17 @@ try {
     }
     Write-Host "Portable archive: $archive"
     Write-Host 'Packaged version and inspection smoke checks passed; real-window acceptance is recorded separately.'
-    if ($SignedInstaller) {
+    if ($CommunityKeyName) {
+        & (Join-Path $PSScriptRoot 'build-windows-installer.ps1') -Bundle $bundle -Version $version `
+            -Toolchain $Toolchain -Target $Target -OutputDirectory $distribution -CommunitySigner $updateSigner
+    } elseif ($SignedInstaller) {
         & (Join-Path $PSScriptRoot 'build-windows-installer.ps1') -Bundle $bundle -Version $version `
             -Toolchain $Toolchain -Target $Target -OutputDirectory $distribution `
             -SigningCertificateThumbprint $SigningCertificateThumbprint
     }
 } finally {
+    if ($updateSigner) { $updateSigner.Dispose() }
+    $env:RPROJ_WINDOWS_UPDATE_KEYS = $previousKeys
     Pop-Location
     $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedFlags
 }
