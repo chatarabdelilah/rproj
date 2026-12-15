@@ -1,5 +1,12 @@
 # Releasing rproj
 
+The [0.28.0 candidate](releases/release-notes-0.28.0.md) pairs `rproj-core`
+and `rproj`. The Windows updater API changed, so both crates advance together
+to the next minor version. Use Rust 1.100.1 for Desktop release checks.
+After publication, verify the upgrade from 0.27.0 using its original helper.
+Test the new helper separately against a later release as described in
+[Windows acceptance](windows-install-acceptance.md).
+
 The published baseline is **0.27.0, public alpha**. Both crates.io archives
 matched their registry checksums and the locally verified archives from clean
 commit `39144d07990c4ed1b7bc1adbabf8c7cbcc48d3b5`. The annotated tag and

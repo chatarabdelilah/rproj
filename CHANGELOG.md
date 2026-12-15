@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.0
+
+- Check the Windows SDK and Cargo build readiness before restarting Desktop for an update.
+- Show elapsed time and Cargo activity, with logs, retry and repair guidance after failures.
+- Require Rust 1.100.1 for Desktop builds. CLI-only builds still support Rust 1.89.
+- Change the Windows updater API in `rproj-core`. See [release notes](docs/releases/release-notes-0.28.0.md).
+
 ## 0.27.0
 
 Cargo installs Desktop and the CLI together. Desktop can update the pair through Cargo. Use `--no-default-features` for the CLI alone. [Release notes](docs/releases/release-notes-0.27.0.md).

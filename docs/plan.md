@@ -22,6 +22,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
+**[0.28.0](releases/release-notes-0.28.0.md) is the release candidate.**
+It adds Desktop build checks, progress and recovery for updates started
+from the new version. Desktop builds require Rust 1.100.1 or newer.
+
 **0.27.0 is the published alpha.** On Windows, `cargo install rproj` builds
 Desktop and its matching CLI. Desktop uses Cargo for in-app updates.
 The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
