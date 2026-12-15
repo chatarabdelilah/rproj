@@ -60,9 +60,8 @@ jobs:
         # it, and a green Linux leg would be evidence of nothing.
         os: [windows-latest]
         # `stable` catches new lints and keeps the project current.
-        # `1.89` is the declared MSRV - this leg is what keeps that claim
-        # honest rather than aspirational.
-        toolchain: [stable, "1.89"]
+        # Test each package on its own minimum compiler.
+        toolchain: [stable, "1.100.1", "1.89"]
 
     steps:
       - name: Check out
@@ -81,14 +80,18 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          # Keyed per matrix leg: stable and 1.89 produce incompatible
-          # build artifacts and must not share a cache.
           key: ${{ matrix.toolchain }}
 
+      - name: Test shared core on its minimum Rust version
+        if: matrix.toolchain == '1.89'
+        run: cargo test --locked -p rproj-core --all-features
+
       - name: Build
+        if: matrix.toolchain != '1.89'
         run: cargo build --locked --no-default-features --all-targets
 
       - name: Test
+        if: matrix.toolchain != '1.89'
         # The default test set. The `#[ignore]`d live suite is deliberately
         # NOT run here: it installs real tools, hits the network, and must
         # be serial. It is run by hand before a release.
@@ -177,8 +180,14 @@ jobs:
       - name: Install both default binaries and check the matching worker
         shell: pwsh
         run: |
+          $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Cannot read Cargo metadata.' }
+          $minimum = ($metadata.packages | Where-Object name -eq 'rproj').rust_version
+          if (!$minimum -or (rustc --version).Split(' ')[1] -ne $minimum) {
+            throw "Desktop CI must use the rproj rust-version ($minimum)."
+          }
           $root = Join-Path $env:RUNNER_TEMP 'rproj cargo install'
-          cargo +1.100.1 install --locked --debug --path . --root $root --target-dir target
+          cargo install --locked --debug --path . --root $root --target-dir target
           if ($LASTEXITCODE) { throw 'Cargo install failed.' }
           $check = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
           if ($LASTEXITCODE -or $check.matching_cli -ne $true) { throw 'Missing or mismatched Cargo worker.' }
