@@ -22,15 +22,14 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**0.26.0 is the published alpha for the CLI, core library, and portable
-Windows desktop.** The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
-offers the matching Windows x64 Desktop and CLI worker in one ZIP with a SHA-256
-checksum. The [0.27.0 candidate](releases/release-notes-0.27.0.md) moves distribution
-and in-app updates to Cargo. The default Windows install builds both binaries.
+**0.27.0 is the published alpha.** On Windows, `cargo install rproj` builds
+Desktop and its matching CLI. Desktop uses Cargo for in-app updates.
+The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.27.0)
+contains release notes only.
 Live upgrades between published versions remain unverified.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
-[Release notes](releases/release-notes-0.26.0.md).
+[Release notes](releases/release-notes-0.27.0.md).
 
 The workbench covers Machine Setup, New Project, Saved Setups, Project Template,
 and existing-project maintenance. Project workflows include configuration,

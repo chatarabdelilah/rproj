@@ -4,16 +4,20 @@ rproj sets up Roblox development tools and helps you create and maintain Luau pr
 
 ## Install
 
-Starting with 0.27.0, Cargo installs the Windows desktop and CLI together.
-The published 0.26.0 crate is CLI-only. Until 0.27.0 is published, use
-[Install from source](#install-from-source) for the pair.
+Cargo installs the CLI and Desktop together on Windows. Use Rust 1.99 or
+newer with MSVC and the Windows SDK.
 
 ```powershell
 cargo install rproj
 rproj app
 ```
 
-Cargo compiles both programs. The first build can take several minutes.
+The first build can take several minutes. `rproj.exe` handles terminal
+commands and runs tasks for Desktop. `rproj app` starts `rproj-desktop.exe`
+from the same folder and returns control to your terminal. You can also open
+`rproj-desktop.exe` directly without a console window. Both programs include
+`rproj-core`.
+
 Run `cargo install rproj --locked` to use the tested dependency versions.
 For the CLI alone, use `cargo install rproj --locked --no-default-features`.
 
