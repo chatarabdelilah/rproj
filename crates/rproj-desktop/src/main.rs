@@ -69,7 +69,7 @@ fn main() -> anyhow::Result<()> {
                 }),
                 ..Default::default()
             };
-            if let Err(error) = gpui_kit::open_window(options, cx, move |window, cx| {
+            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
                     let mut workbench =
                         workbench::Workbench::new(initial_project, preferences_path, window, cx);
@@ -78,10 +78,14 @@ fn main() -> anyhow::Result<()> {
                     }
                     workbench
                 })
-            }) {
-                eprintln!("Could not open rproj: {error:#}");
-                cx.quit();
-            }
+            });
+            cx.spawn(async move |cx| {
+                if let Err(error) = opening.await {
+                    eprintln!("Could not open rproj: {error:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         });
     Ok(())
 }

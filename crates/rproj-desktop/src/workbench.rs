@@ -1487,13 +1487,13 @@ mod tests {
     fn watch_output_is_bounded_and_rejects_stale_contexts(cx: &mut TestAppContext) {
         let fixture = tempfile::tempdir().unwrap();
         let preferences = fixture.path().join("desktop-state.json");
-        let (_, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Workbench::new(None, Some(preferences), window, cx))
             })
-            .unwrap()
         });
+        let (_, view) = cx.foreground_executor().block_test(opening).unwrap();
         cx.update(|cx| {
             view.update(cx, |this, cx| {
                 (this.sender, this.receiver) = std::sync::mpsc::sync_channel(super::EVENT_CAPACITY);
@@ -1601,13 +1601,13 @@ mod tests {
         let snapshot = rproj_core::inspect(fixture.path()).unwrap();
         let fingerprint = serde_json::to_string(&snapshot).unwrap();
         let preferences = fixture.path().join("desktop-state.json");
-        let (handle, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 cx.new(|cx| Workbench::new(None, Some(preferences), window, cx))
             })
-            .unwrap()
         });
+        let (handle, view) = cx.foreground_executor().block_test(opening).unwrap();
         cx.update(|cx| {
             view.update(cx, |this, cx| {
                 // Isolate this event sequence from startup background workers.
@@ -1667,7 +1667,7 @@ mod tests {
         let snapshot = rproj_core::inspect(project.path()).unwrap();
         let fingerprint = serde_json::to_string(&snapshot).unwrap();
         let preferences = project.path().join("desktop-state.json");
-        let (handle, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::open_window(
                 WindowOptions {
@@ -1680,8 +1680,8 @@ mod tests {
                 cx,
                 |window, cx| cx.new(|cx| Workbench::new(None, Some(preferences), window, cx)),
             )
-            .unwrap()
         });
+        let (handle, view) = cx.foreground_executor().block_test(opening).unwrap();
         cx.update(|cx| {
             view.update(cx, |this, cx| {
                 this.sender
