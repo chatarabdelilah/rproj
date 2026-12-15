@@ -34,7 +34,7 @@ feature is enabled by default. CLI-only builds opt out of GPUI with
 and verifies that Cargo tracks both binaries at the current version. The
 [readiness check](../crates/rproj-core/src/self_update/readiness.rs) runs
 from the installation root with the selected Cargo executable. A temporary
-offline build checks the higher of Desktop's Rust 1.99 requirement and the
+offline build checks the higher of Desktop's Rust 1.100.1 requirement and the
 release's declared minimum. Desktop supplies its build script's SDK lookup.
 The probe cannot guarantee that every release dependency will compile.
 

@@ -56,7 +56,7 @@ fn latest(index: &str, current: &Version) -> Result<Option<Release>> {
         return Ok(None);
     };
     // The package also supports CLI-only builds with an older compiler.
-    let mut minimum_rust = Version::new(1, 99, 0);
+    let mut minimum_rust = Version::new(1, 100, 1);
     if let Some(mut value) = declared {
         if value.matches('.').count() == 1 {
             value.push_str(".0");
@@ -306,7 +306,7 @@ mod tests {
             latest(&data, &Version::new(0, 27, 0)).unwrap(),
             Some(Release {
                 version: newest.clone(),
-                minimum_rust: Version::new(1, 99, 0)
+                minimum_rust: Version::new(1, 100, 1)
             })
         );
         assert_eq!(latest(&data, &newest).unwrap(), None);

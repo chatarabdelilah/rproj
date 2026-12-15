@@ -111,9 +111,9 @@ mod tests {
     use super::*;
     #[test]
     fn distinguishes_old_rust_from_linker_failures() {
-        let minimum = Version::new(1, 99, 0);
-        let message = guidance("error: rustc 1.89.0 is not supported", &minimum);
-        assert!(message.contains("1.99.0") && message.contains("1.89.0"));
+        let minimum = Version::new(1, 100, 1);
+        let message = guidance("error: rustc 1.99.0 is not supported", &minimum);
+        assert!(message.contains("1.100.1") && message.contains("1.99.0"));
         assert!(guidance("error: linker `link.exe` not found", &minimum).contains("Windows SDK"));
     }
     #[test]

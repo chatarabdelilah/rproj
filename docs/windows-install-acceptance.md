@@ -28,7 +28,8 @@ Record live crates.io installation and real-window updates separately.
    Add `-Window` on an interactive Windows machine to exercise the update
    window and check that it relaunches the fixture Desktop after failure and
    success.
-2. In an isolated candidate installation, simulate missing Cargo, an older
+2. Check the readiness minimum against the Desktop CI toolchain whenever
+   dependencies change. In an isolated candidate installation, simulate missing Cargo, an older
    compiler, a failed link and missing SDK tools using child environment
    overrides or fixtures. Confirm Desktop stays open with guidance. Restore
    the working environment, retry and repeat the restart safeguards above.
