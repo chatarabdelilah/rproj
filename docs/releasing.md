@@ -1,5 +1,14 @@
 # Releasing rproj
 
+The [0.27.0 candidate](releases/release-notes-0.27.0.md) uses the community
+installer and a portable ZIP. The owner skipped the real-window Windows A-to-B
+test for this alpha. Record it as unverified. Use the primary key alone with
+`./scripts/package-desktop.ps1 -CommunityKeyName alpha1`. Its public key
+fingerprint (SHA-256 of the uncompressed 65-byte point) is
+`50bfa89c5321d98fe194333ff8384224780007613bc4db563ab3078361e36f83`.
+Check it against the one key in the packaged `build.json`. Do not regenerate
+the key for subsequent releases.
+
 The published baseline is **0.26.0, public alpha**. Both crates.io archives
 matched their registry checksums and recorded clean commit
 `038bf5daf81ac9048560e005454946985d34e4ed`. The annotated tag and the portable
@@ -118,13 +127,15 @@ installs require a one-time manual installation. Cargo remains CLI-only.
    Code running as that user can sign releases. Keep untrusted builds off
    that account. Use a second protected account or machine to create a
    recovery key and transfer only its public value.
-2. From a clean, reviewed release commit with Inno Setup 6 installed, run
+2. From a clean, reviewed release commit with Inno Setup 6 installed, use
+   the single-key command at the top of this file for 0.27.0. For a later
+   release adding a recovery key, run
    `./scripts/package-desktop.ps1 -CommunityKeyName alpha1 -AdditionalUpdateKey <recovery-public-key>`.
    Check the public keys in the bundle's `build.json` against the recorded
    values. Never mix Authenticode pins with this build. For planned rotation,
    ship both keys before switching signers. Losing all authorized keys requires
    a new manual install. A compromised key can authorize malicious updates.
-3. Before public distribution, complete [Windows acceptance](windows-install-acceptance.md)
+3. Unless a release-specific exception is recorded above, complete [Windows acceptance](windows-install-acceptance.md)
    using disposable signing keys and an isolated test release feed. After
    verifying both Cargo archives and the matching tag, attach
    `rproj-<version>-windows-x86_64-community-setup.exe`, its `.sha256` and

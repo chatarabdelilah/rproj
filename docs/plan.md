@@ -25,9 +25,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 **0.26.0 is the published alpha for the CLI, core library, and portable
 Windows desktop.** The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
 offers the matching Windows x64 Desktop and CLI worker in one ZIP with a SHA-256
-checksum. An unreleased [community installer](releasing.md#community-windows-updates)
-uses project-signed manifests for managed updates. A production key and
-Windows A-to-B acceptance are pending. It has no Windows publisher signature.
+checksum. The [0.27.0 candidate](releases/release-notes-0.27.0.md) adds a
+[community installer](releasing.md#community-windows-updates) with one pinned
+project key and no Windows publisher signature. The full Windows A-to-B
+upgrade remains unverified for this alpha.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
 [Release notes](releases/release-notes-0.26.0.md).

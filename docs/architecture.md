@@ -2,8 +2,7 @@
 
 rproj provides a Windows desktop workbench and direct terminal commands for
 setting up Roblox development tools and creating and maintaining Luau projects.
-The published CLI and core baseline is **0.25.0**. See the
-[roadmap](plan.md#current-state) and [release notes](releases/release-notes-0.25.0.md).
+The [roadmap](plan.md#current-state) tracks the published baseline and release candidates.
 Earlier module maps, design rationale, and test records are in the
 [architecture archive](archive/architecture-history.md).
 
@@ -29,6 +28,12 @@ and `rproj configure project` opens its Project Template editor.
 [app launcher](../src/commands/app.rs) locates the matching desktop. The portable
 bundle includes both the CLI and desktop. The [CLI definition](../src/cli.rs)
 specifies the direct command arguments.
+
+The [Windows launchers](../scripts/windows-launcher.rs) share an active bundle
+pointer. For managed community builds, [core](../crates/rproj-core/src/managed_install/upgrade.rs)
+checks the release manifest against an embedded public key. Desktop checks
+drafts, operations and Watch before restart. The installer validates the new
+worker before switching the pointer and retains the previous bundle.
 
 ### Machine Setup and project creation
 
