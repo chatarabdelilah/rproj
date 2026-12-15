@@ -4,11 +4,12 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::{AnyElement, IntoElement, ParentElement, Styled, div};
 use rproj_core::{
     operations::WatchState,
-    self_update::{self, Prepared, Release},
+    self_update::{self, Notice, Prepared, Release},
 };
 
 pub(super) enum Message {
-    Checked(Result<Option<Release>, String>, Option<String>, bool),
+    Restarted(Notice),
+    Checked(Result<Option<Release>, String>, bool),
     Prepared(Result<Prepared, String>),
 }
 
@@ -17,20 +18,22 @@ pub(super) struct State {
     release: Option<Release>,
     prepared: Option<Prepared>,
     status: Option<String>,
-    restart_result: Option<String>,
+    restart_result: Option<Notice>,
+    retry: bool,
     busy: bool,
     can_install: bool,
 }
 
 impl State {
     pub(super) fn receive(&mut self, message: Message) {
-        self.busy = false;
         match message {
-            Message::Checked(result, restart_result, can_install) => {
+            Message::Restarted(notice) => {
+                self.retry = notice.retry;
+                self.restart_result = Some(notice);
+            }
+            Message::Checked(result, can_install) => {
+                self.busy = false;
                 self.can_install = can_install;
-                if restart_result.is_some() {
-                    self.restart_result = restart_result;
-                }
                 match result {
                     Ok(release) => {
                         self.release = release;
@@ -46,11 +49,18 @@ impl State {
                 }
             }
             Message::Prepared(Ok(prepared)) => {
+                self.busy = false;
+                self.retry = false;
+                self.restart_result = None;
                 self.status =
                     Some("Cargo will compile both apps. This may take several minutes.".into());
                 self.prepared = Some(prepared);
             }
-            Message::Prepared(Err(error)) => self.status = Some(error),
+            Message::Prepared(Err(error)) => {
+                self.busy = false;
+                self.retry = true;
+                self.status = Some(error);
+            }
         }
     }
 }
@@ -67,12 +77,13 @@ impl Workbench {
         self.desktop_update.busy = true;
         let sender = self.sender.clone();
         std::thread::spawn(move || {
-            let notice = startup.then(self_update::take_result).flatten();
+            if startup && let Some(notice) = self_update::take_result() {
+                let _ = sender.send(Event::DesktopUpdate(Message::Restarted(notice)));
+            }
             let result = self_update::discover()
                 .map_err(|error| format!("Could not check for rproj updates. {error:#}"));
             let _ = sender.send(Event::DesktopUpdate(Message::Checked(
                 result,
-                notice,
                 self_update::installation_available(),
             )));
         });
@@ -87,10 +98,17 @@ impl Workbench {
             return;
         };
         self.desktop_update.busy = true;
-        self.desktop_update.status = None;
+        self.desktop_update.status =
+            Some("Checking Rust, Cargo and Windows build tools offline…".into());
         let sender = self.sender.clone();
         std::thread::spawn(move || {
-            let result = self_update::prepare(release).map_err(|error| format!("{error:#}"));
+            let sdk_check = concat!(
+                "& {\n",
+                include_str!("../../assets/compile-icon.ps1"),
+                "\n} --check-only"
+            );
+            let result =
+                self_update::prepare(release, sdk_check).map_err(|error| format!("{error:#}"));
             let _ = sender.send(Event::DesktopUpdate(Message::Prepared(result)));
         });
         cx.notify();
@@ -135,7 +153,11 @@ impl Workbench {
         if let Some(release) = &state.release {
             let page = "https://crates.io/crates/rproj";
             let label = if state.can_install {
-                format!("Update rproj to {release}")
+                if state.retry {
+                    format!("Retry update to {release}")
+                } else {
+                    format!("Update rproj to {release}")
+                }
             } else {
                 format!("View {release} on crates.io")
             };
@@ -162,13 +184,15 @@ impl Workbench {
                     )
                     .into_any_element(),
             );
-        } else {
+        } else if !(state.busy && state.release.is_some()) {
             controls.push(
                 Button::new("check-rproj-updates")
                     .ghost()
                     .disabled(state.busy)
                     .label(if state.busy {
                         "Checking Cargo…"
+                    } else if state.retry && state.release.is_none() {
+                        "Retry update check"
                     } else {
                         "Check for updates"
                     })
@@ -176,7 +200,30 @@ impl Workbench {
                     .into_any_element(),
             );
         }
-        for message in [&state.restart_result, &state.status].into_iter().flatten() {
+        if let Some(notice) = &state.restart_result {
+            controls.push(
+                div()
+                    .text_xs()
+                    .child(notice.message.clone())
+                    .into_any_element(),
+            );
+            if notice.log {
+                controls.push(
+                    Button::new("open-update-log")
+                        .ghost()
+                        .label("Open log")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Err(error) = self_update::open_log() {
+                                this.desktop_update.status =
+                                    Some(format!("Could not open update log. {error}"));
+                                cx.notify();
+                            }
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        if let Some(message) = &state.status {
             controls.push(div().text_xs().child(message.clone()).into_any_element());
         }
         controls
@@ -188,6 +235,22 @@ mod tests {
     use super::*;
     use crate::workbench::{Cancellation, Operation, ui_tests};
     use gpui_kit::TestAppContext;
+
+    #[test]
+    fn recovery_survives_offline_discovery() {
+        let mut state = State {
+            busy: true,
+            ..Default::default()
+        };
+        state.receive(Message::Restarted(Notice {
+            message: "Build failed".into(),
+            retry: true,
+            log: true,
+        }));
+        assert!(state.busy && state.retry);
+        state.receive(Message::Checked(Err("Offline".into()), true));
+        assert!(!state.busy && state.retry && state.restart_result.unwrap().log);
+    }
 
     #[gpui_kit::test]
     fn restart_respects_work_watch_and_drafts(cx: &mut TestAppContext) {

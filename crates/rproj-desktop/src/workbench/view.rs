@@ -298,7 +298,17 @@ impl Workbench {
             )
             .children({
                 #[cfg(windows)]
-                let controls = self.desktop_update_controls(cx);
+                let controls = vec![
+                    div()
+                        .id("desktop-update-controls")
+                        .v_flex()
+                        .gap_2()
+                        .min_h_0()
+                        .max_h(rems(15.))
+                        .overflow_y_scroll()
+                        .children(self.desktop_update_controls(cx))
+                        .into_any_element(),
+                ];
                 #[cfg(not(windows))]
                 let controls = Vec::<AnyElement>::new();
                 controls
