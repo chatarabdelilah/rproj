@@ -103,6 +103,41 @@ Cargo's cached local-registry source from an earlier archive. Use a fresh
 `--target-dir target/package-check-<unique-name>` when rechecking changed archives;
 CI uses its run identity. This does not require publishing or changing versions.
 
+## Community Windows updates
+
+The community channel uses a project key at no certificate cost. Windows can
+show an unknown publisher warning. The first installer is a trust decision.
+Download it from the official release and check its SHA-256 against a value
+obtained independently. A checksum on the same release detects corruption
+but cannot authenticate a compromised release. Existing portable and unpinned
+installs require a one-time manual installation. Cargo remains CLI-only.
+
+1. On a protected Windows signing account with PowerShell 7.2 or newer, run
+   `./scripts/new-windows-update-key.ps1 -Name alpha1` once. Record the printed
+   public key. The private P-256 key stays in the user's Windows CNG store.
+   Code running as that user can sign releases. Keep untrusted builds off
+   that account. Use a second protected account or machine to create a
+   recovery key and transfer only its public value.
+2. From a clean, reviewed release commit with Inno Setup 6 installed, run
+   `./scripts/package-desktop.ps1 -CommunityKeyName alpha1 -AdditionalUpdateKey <recovery-public-key>`.
+   Check the public keys in the bundle's `build.json` against the recorded
+   values. Never mix Authenticode pins with this build. For planned rotation,
+   ship both keys before switching signers. Losing all authorized keys requires
+   a new manual install. A compromised key can authorize malicious updates.
+3. Before public distribution, complete [Windows acceptance](windows-install-acceptance.md)
+   using disposable signing keys and an isolated test release feed. After
+   verifying both Cargo archives and the matching tag, attach
+   `rproj-<version>-windows-x86_64-community-setup.exe`, its `.sha256` and
+   `.manifest.json` sidecars from `target/desktop-dist` to the alpha prerelease.
+   Retain the portable ZIP. Label the community download as unsigned by Windows.
+
+Desktop verifies the manifest's fixed-width ECDSA P-256/SHA-256 signature
+over UTF-8 `rproj-community-alpha-v1\n<exact installer filename>\n<lowercase SHA-256>\n`
+with LF line endings. The filename comes from the selected newer release.
+The installer digest and product/version are checked before restart and again
+under a read lock before execution. Release metadata can hide updates or
+advertise a broken download. It cannot provide new trusted keys.
+
 ## Proportionate verification
 
 Run the **Windows release candidate** workflow on `main` with the full SHA of

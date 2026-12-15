@@ -1,7 +1,9 @@
 # Windows installer and update acceptance
 
 Record both versions, their Git commits, the installer SHA-256 values, and the
-Windows version. Use distinct signed builds on a clean Windows x64 VM.
+Windows version. Use distinct builds on a clean Windows x64 VM. Test each
+channel separately. For community builds record both pinned public keys,
+verify the initial installer hash independently, and record Windows warnings.
 
 1. Install A as a standard user. Open the installed desktop launcher directly
    and run `rproj --version` and `rproj app` from a fresh terminal. Confirm Desktop
@@ -17,5 +19,8 @@ Windows version. Use distinct signed builds on a clean Windows x64 VM.
    bundled self-check. Verify A is still launchable and a valid retry succeeds.
 
 Record automated tests and reviewed-head and merged-main CI separately from
-these native checks. The public installer requires a trusted publisher signature
-and timestamp on the installer and packaged executables.
+these native checks. The Authenticode channel requires a trusted publisher signature
+and timestamp on the installer and packaged executables. Community acceptance
+also requires testing a missing manifest, a wrong key, a manifest replayed
+from another version, replacement after download, and a successful upgrade
+signed by the second pinned key. Verify neither channel accepts the other's assets.
