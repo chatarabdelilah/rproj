@@ -1,6 +1,6 @@
 # rproj - Release Roadmap
 
-Updated November 29, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
+Updated November 30, 2026. This describes current priorities, not every idea considered during development. [Architecture](architecture.md) describes implementation; [UX](archive/ux-redesign.md) defines the interface; [Releasing](releasing.md) defines publication gates.
 
 ## Direction
 
@@ -22,15 +22,14 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**0.25.0 is the published alpha for the CLI and core library.** The matching
-Windows desktop and CLI worker are available together as a portable CI artifact.
-The [0.26.0 candidate](releases/release-notes-0.26.0.md) prepares the Windows
-portable bundle for direct download from GitHub Releases. The public installer
-and in-app installation of updates require trusted signing and signed upgrade
-acceptance.
+**0.26.0 is the published alpha for the CLI, core library, and portable
+Windows desktop.** The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/v0.26.0)
+offers the matching Windows x64 Desktop and CLI worker in one ZIP with a SHA-256
+checksum. The public installer and in-app installation of updates require
+trusted signing and signed upgrade acceptance.
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
-[Release notes](releases/release-notes-0.25.0.md).
+[Release notes](releases/release-notes-0.26.0.md).
 
 The workbench covers Machine Setup, New Project, Saved Setups, Project Template,
 and existing-project maintenance. Project workflows include configuration,
