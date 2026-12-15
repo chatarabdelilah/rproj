@@ -193,7 +193,7 @@ remains unverified. See the October 3 audit.
 ### 1. Establish The Baseline
 
 - Run formatting, ordinary tests, clippy, and locked packaging on a clean checkout.
-- Verify Windows stable and Rust 1.89 CI, tag/release/package alignment, and outstanding CodeRabbit findings.
+- Verify Windows stable and Rust 1.89 CI, tag/release/package alignment, and outstanding review findings.
 - Review ignored integration tests and architecture's manual-verification checklist. Historical passes are not evidence for the current candidate.
 - Record checks as passed, failed, or blocked with commands, versions, and prerequisites. Missing Studio or Open Cloud access is not a passing test.
 
@@ -219,7 +219,7 @@ Bring README instructions, architecture claims, test inventory, and troubleshoot
 
 Choose the version after the changes are known: a patch for compatible fixes, a minor alpha release for intentional behavior changes. A roadmap edit alone does not require Cargo publication.
 
-Pass the [release checklist](releasing.md), review CodeRabbit, merge, verify main CI, and remove merged branches. The owner runs `cargo publish --locked`; tags and the GitHub prerelease follow confirmed crates.io publication.
+Pass the [release checklist](releasing.md), address local review findings, merge, verify main CI, and remove merged branches. The owner runs `cargo publish --locked`. Tags and the GitHub prerelease follow confirmed crates.io publication.
 
 ## Shipped: T2 Home Navigation and Catalog Clarity
 

@@ -80,7 +80,7 @@ unchanged.
 
 Every public version must use the same version number in `Cargo.toml`, `Cargo.lock`, the Git tag, the crates.io package, and the GitHub release.
 
-The agent owns preparation, CI and CodeRabbit follow-through, merging, post-merge verification, merged-branch cleanup, and tag/GitHub release alignment after publication. The repository owner alone runs `cargo publish --locked`.
+The agent owns preparation, CI and review follow-through, merging, post-merge verification, merged-branch cleanup, and tag/GitHub release alignment after publication. The repository owner alone runs `cargo publish --locked`.
 
 ## Maintainer preparation
 
@@ -103,7 +103,7 @@ The owner published **0.19.1** on October 4, 2026, after [PR #53](https://github
    with the candidate's residual risks.
 4. Run applicable ignored/live tests serially on a deliberately provisioned environment. Record commands, tool versions, outcomes, and missing prerequisites. Skipped tests are not passes; follow [the roadmap's workflow coverage](plan.md).
 5. Run `cargo package --locked -p rproj-core -p rproj` and inspect both packaged file lists. Cargo verifies the interdependent archives using its local registry overlay; no publication is needed for this check.
-6. Push a pull request, inspect CodeRabbit findings, and verify Windows stable, Rust 1.89, and package CI. Address findings or document why they do not apply.
+6. Push a pull request, inspect review findings, and verify Windows stable, Rust 1.89, and package CI. Address findings or document why they do not apply.
 7. Merge into `main`, push, and verify main CI. Remove merged local and remote branches only after checking their work is preserved. Do not delete unmerged experiments as if they were merged.
 8. Request publication only with a ready candidate, clean checkout, and recorded residual risks. The repository owner performs Cargo publication, not the agent.
 
@@ -179,7 +179,7 @@ During implementation, run focused tests for the changed behavior and its caller
 
 Run external/live checks when the changed paths require them, not for unrelated configuration or documentation edits. Do not rerun the same successful local gate after a documentation-only correction; record the unchanged runtime/dependency identity instead. Reviewed-head and merged-main CI remain mandatory. A release candidate still requires the preparation checklist above, including locked packaging and applicable live evidence. Never count a skipped prerequisite as a pass.
 
-## CodeRabbit review
+## Local review
 
 Run `cr review --agent --uncommitted` while changing a meaningful runtime, CI, or
 release candidate. Before opening its PR, run `cr review --agent --base main` to
@@ -187,11 +187,17 @@ review the whole branch. Address valid critical or major findings; record why an
 inapplicable finding was not changed. Use `--light` only for a narrow, repeated
 follow-up, not for release or compatibility work.
 
+If CodeRabbit reports a rate limit or quota exhaustion, immediately use
+`codex review --uncommitted` during iteration or `codex review --base main`
+for the final branch. Follow the [review rules](../AGENTS.md#code-review-rules)
+and record the fallback and disposition of findings in the PR. Other errors
+need diagnosis. A failed review does not satisfy this check.
+
 The repository configuration keeps GitHub PR reviews opt-in: add
 `coderabbit:review` to a ready PR description when a remote review is wanted.
 It disables incremental reviews, automatic request-change workflow, generated AI
 prompts, web search, and chat replies. These limits keep the review signal focused
-and do not replace required local checks or CI. Do not invoke CodeRabbit for a
+and do not replace required local checks or CI. Skip automated review for a
 documentation-only correction unless the wording changes a technical guarantee.
 
 ## Cargo publication

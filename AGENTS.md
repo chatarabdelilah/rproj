@@ -9,7 +9,7 @@ not just context from an earlier chat.
   publication for them. Treat "publish" as a request to prepare and give the
   command, unless the owner explicitly changes this ownership rule.
 - The agent owns version preparation, Cargo.toml/Cargo.lock alignment, current
-  documentation, branches, commits, pushes, PRs, CodeRabbit review, merging,
+  documentation, branches, commits, pushes, PRs, local review, merging,
   post-merge CI verification, and deletion of fully merged local/remote branches.
 - Use `codex/` branches and reviewed PRs; do not push runtime changes directly
   to main. Verify checks on the actual reviewed head and then on merged main.
@@ -17,10 +17,13 @@ not just context from an earlier chat.
   checkout, use `git switch --no-track -c codex/<task> origin/main` so the
   task branch does not track main. If another task is active or the checkout
   has unrelated edits, use a separate worktree from the same base.
-- For meaningful runtime, CI, or release changes, run CodeRabbit locally before
-  opening the PR: use `cr review --agent --base main` for the final branch and
-  `cr review --agent --uncommitted` while iterating. Do not spend a review on a
-  documentation-only correction; inspect that small diff directly instead.
+- For meaningful runtime, CI, or release changes, run CodeRabbit locally with
+  `cr review --agent --uncommitted` while iterating and
+  `cr review --agent --base main` before opening the PR. If CodeRabbit reports
+  a rate limit or exhausted quota, use `codex review --uncommitted` or
+  `codex review --base main` for the same scope immediately. Record the
+  fallback and findings in the PR. An incomplete review never counts as a pass.
+  Inspect small documentation-only corrections directly.
 - Fix shared problems at the source using existing configuration and tool
   discovery. Report missing required values clearly and preserve intentional,
   documented defaults. Remove temporary probes and abandoned edits after
@@ -44,6 +47,13 @@ not just context from an earlier chat.
 - Read `docs/releasing.md` before release work. No version bump or publication
   is required for each test/docs/refactor PR. Unreleased runtime changes need a
   new version when their release candidate is prepared.
+
+## Code Review Rules
+
+Apply the relevant path instructions in `.coderabbit.yaml` to local Codex
+reviews too. Prioritize correctness, data loss, Windows compatibility, release
+integrity and missing regression coverage. Reviewers report findings only.
+Do not invoke another review from inside a review.
 
 ## Scope And Continuity
 
