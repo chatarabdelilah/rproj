@@ -1,9 +1,11 @@
 $root = $env:RPROJ_UPDATE_ROOT
 $desktop = Join-Path $root 'bin/rproj-desktop.exe'
 $window = $null
+$reopen = $false
 try {
     $parent = Get-Process -Id ([int]$env:RPROJ_UPDATE_PARENT) -ErrorAction SilentlyContinue
-    if ($parent -and !$parent.WaitForExit(120000)) { throw 'The previous Desktop window did not exit.' }
+    if ($parent -and !$parent.WaitForExit(120000)) { throw 'Update cancelled. Close the previous Desktop window before retrying.' }
+    $reopen = $true
     Add-Type -AssemblyName System.Windows.Forms
     $window = New-Object Windows.Forms.Form
     $window.Text = "Updating rproj to $env:RPROJ_UPDATE_TO"
@@ -29,4 +31,6 @@ try {
     if ($window) { $window.Dispose() }
 }
 try { [IO.File]::WriteAllText((Join-Path $root 'rproj-update-result.txt'), $result) }
-finally { Start-Process -FilePath $desktop -WindowStyle Normal }
+finally {
+    if ($reopen) { Start-Process -FilePath $desktop -WindowStyle Normal }
+}

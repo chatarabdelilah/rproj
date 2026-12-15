@@ -59,7 +59,7 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress) {
             Confirm-RprojPair $root $to
         } catch {
             $quotedRoot = $root.Replace("'", "''")
-            throw "The updated pair failed its self-check. Repair in PowerShell with cargo install rproj --locked --force --root '$quotedRoot'"
+            throw "The updated pair failed its self-check ($($_.Exception.Message)). Repair in PowerShell with cargo install rproj --locked --force --root '$quotedRoot'"
         }
     } finally {
         foreach ($lock in $locks) { $lock.Dispose() }

@@ -23,6 +23,8 @@ Desktop checks crates.io at startup and when you select **Check for updates**.
 For a crates.io install, choose **Update rproj**, save drafts, finish active
 work, stop Watch and choose **Restart to update**. Cargo builds the selected
 version and Desktop reopens. Keep Rust and the Windows build tools installed.
+Let Cargo finish before signing out. If you force-close the progress window,
+Cargo may keep running. Wait for it to finish before starting Watch or retrying.
 Source builds can check versions but require a new source install.
 
 If you used an earlier installer, check `where.exe rproj` in a new terminal.
