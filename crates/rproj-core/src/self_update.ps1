@@ -107,13 +107,13 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress, $
         try { & $progress 'Verifying Desktop and CLI' } catch {}
         Confirm-RprojRegistration $root $to
         $attempt.replaced = $true
-        Confirm-RprojPair $root $to
+        Confirm-RprojPair $root $to $progress
     } finally {
         foreach ($lock in $locks) { $lock.Dispose() }
     }
 }
 
-function Get-RprojRecovery($root, $from, $to, $attempt) {
+function Get-RprojRecovery($root, $from, $to, $attempt, $progress = {}) {
     $version = if ($attempt.replaced) { $to } else { $from }
     try { Confirm-RprojRegistration $root $version }
     catch {
@@ -121,13 +121,13 @@ function Get-RprojRecovery($root, $from, $to, $attempt) {
         return "Cargo ownership could not be verified. Check in PowerShell: cargo install --list --root '$quotedRoot'"
     }
     if (!$attempt.replaced) {
-        try { Confirm-RprojPair $root $from; return $null } catch {}
+        try { Confirm-RprojPair $root $from $progress; return $null } catch {}
     }
     $quotedRoot = $root.Replace("'", "''")
     return "Repair in PowerShell: cargo install rproj --locked --registry crates-io --version '=$version' --force --root '$quotedRoot'"
 }
 
-function Confirm-RprojPair($root, $to) {
+function Confirm-RprojPair($root, $to, $progress = {}) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = Join-Path $root 'bin/rproj-desktop.exe'
     $info.Arguments = '--self-check'
@@ -138,9 +138,14 @@ function Confirm-RprojPair($root, $to) {
     $check = [Diagnostics.Process]::Start($info)
     try {
         $read = $check.StandardOutput.ReadToEndAsync()
-        if (!$check.WaitForExit(30000)) {
-            $check.Kill()
-            throw 'Desktop self-check timed out.'
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (!$check.WaitForExit(150) -or !$read.IsCompleted) {
+            if ($timer.ElapsedMilliseconds -ge 30000) {
+                if (!$check.HasExited) { $check.Kill() }
+                throw 'Desktop self-check timed out.'
+            }
+            try { & $progress 'Verifying Desktop and CLI' } catch { $progress = {} }
+            if ($check.HasExited -and !$read.IsCompleted) { [void]$read.Wait(150) }
         }
         if ($check.ExitCode -ne 0) { throw 'Desktop self-check failed.' }
         $status = $read.GetAwaiter().GetResult() | ConvertFrom-Json

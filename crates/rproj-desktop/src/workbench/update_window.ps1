@@ -42,12 +42,18 @@ function Show-RprojFailure($message, $canStart) {
         $again.AutoSize = $true
         $again.Text = 'Reopen Desktop'
         $again.Add_Click({
+            $again.Enabled = $false
+            $window.ControlBox = $false
             try {
                 Confirm-RprojRegistration $root $version
-                Confirm-RprojPair $root $version
+                Confirm-RprojPair $root $version { [Windows.Forms.Application]::DoEvents() }
                 Start-Process -FilePath $desktop -WindowStyle Normal
                 $window.Close()
-            } catch { $details.AppendText([Environment]::NewLine + $_.Exception.Message) }
+            } catch {
+                $details.AppendText([Environment]::NewLine + $_.Exception.Message)
+                $again.Enabled = $true
+                $window.ControlBox = $true
+            }
         })
         $buttons.Controls.Add($again)
     }
@@ -83,7 +89,7 @@ try {
         $version = $to
     } catch {
         $notice.message = $_.Exception.Message
-        $repair = Get-RprojRecovery $root $from $to $attempt
+        $repair = Get-RprojRecovery $root $from $to $attempt { param($stage) Show-RprojStage $stage }
         $notice.retry = !$repair
         $notice.log = $attempt.log
         $version = $from

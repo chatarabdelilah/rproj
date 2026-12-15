@@ -91,6 +91,7 @@ fn main() {
         return;
     }
     assert_eq!(std::env::args().nth(1).unwrap(), "--self-check");
+    std::thread::sleep(std::time::Duration::from_millis(400));
     println!(r#"{{"desktop_version":"{}","matching_cli":true}}"#,env!("CARGO_PKG_VERSION"));
 }
 '@
@@ -133,7 +134,8 @@ fn main() {
     if (!$failed -or !$attempt.log -or !($stages -like 'Compiling rproj *')) { throw "Missing failure, log or progress: $stages" }
     $log = Join-Path $root 'rproj-update.log'
     if (![IO.File]::ReadAllText($log).Contains('fixture compiler failure')) { throw 'Missing compiler diagnostic' }
-    if (Get-RprojRecovery $root '0.27.0' '0.28.0' $attempt) { throw 'Original pair did not survive compiler failure.' }
+    if (Get-RprojRecovery $root '0.27.0' '0.28.0' $attempt { param($activity) $stages.Add($activity) }) { throw 'Original pair did not survive compiler failure.' }
+    if ($stages -notcontains 'Verifying Desktop and CLI') { throw 'Recovery did not report progress during verification.' }
     if ((& (Join-Path $bin 'rproj.exe')) -ne '0.27.0') { throw 'Compiler failure lost A' }
     if ($Window) { Assert-WindowHandoff '0.27.0' $true }
     $env:RUSTFLAGS = $oldFlags
