@@ -29,4 +29,4 @@ try {
     if ($window) { $window.Dispose() }
 }
 try { [IO.File]::WriteAllText((Join-Path $root 'rproj-update-result.txt'), $result) }
-finally { Start-Process -FilePath $desktop -WindowStyle Hidden }
+finally { Start-Process -FilePath $desktop -WindowStyle Normal }

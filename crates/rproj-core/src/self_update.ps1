@@ -34,22 +34,57 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress) {
             $buffer = [char[]]::new(4096)
             do {
                 $read = $build.StandardError.ReadAsync($buffer, 0, $buffer.Length)
-                while (!$read.Wait(250)) { & $progress }
+                while (!$read.Wait(250)) {
+                    try { & $progress } catch { $progress = {} }
+                }
                 $count = $read.Result
                 [void]$tail.Append($buffer, 0, $count)
                 if ($tail.Length -gt 65536) { [void]$tail.Remove(0, $tail.Length - 65536) }
-                & $progress
+                try { & $progress } catch { $progress = {} }
             } while ($count -gt 0)
-            while (!$build.WaitForExit(250)) { & $progress }
+            while (!$build.WaitForExit(250)) {
+                try { & $progress } catch { $progress = {} }
+            }
             [IO.File]::WriteAllText($log, $tail.ToString())
             if ($build.ExitCode -ne 0) { throw "Cargo update failed (exit $($build.ExitCode)). See $log" }
-        } finally { $build.Dispose() }
-        $status = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
-        if ($LASTEXITCODE -ne 0 -or $status.desktop_version -cne $to -or $status.matching_cli -ne $true) {
+        } finally {
+            # Keep the Watch locks until Cargo has finished even if reading its log fails.
+            if (!$build.HasExited) {
+                $build.StandardError.Close()
+                $build.WaitForExit()
+            }
+            $build.Dispose()
+        }
+        try {
+            Confirm-RprojPair $root $to
+        } catch {
             $quotedRoot = $root.Replace("'", "''")
             throw "The updated pair failed its self-check. Repair in PowerShell with cargo install rproj --locked --force --root '$quotedRoot'"
         }
     } finally {
         foreach ($lock in $locks) { $lock.Dispose() }
     }
+}
+
+function Confirm-RprojPair($root, $to) {
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = Join-Path $root 'bin/rproj-desktop.exe'
+    $info.Arguments = '--self-check'
+    $info.WorkingDirectory = $root
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $check = [Diagnostics.Process]::Start($info)
+    try {
+        $read = $check.StandardOutput.ReadToEndAsync()
+        if (!$check.WaitForExit(30000)) {
+            $check.Kill()
+            throw 'Desktop self-check timed out.'
+        }
+        if ($check.ExitCode -ne 0) { throw 'Desktop self-check failed.' }
+        $status = $read.GetAwaiter().GetResult() | ConvertFrom-Json
+        if ($status.desktop_version -cne $to -or $status.matching_cli -ne $true) {
+            throw 'Mismatched rproj pair.'
+        }
+    } finally { $check.Dispose() }
 }

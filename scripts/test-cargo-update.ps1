@@ -41,6 +41,7 @@ edition = "2021"
         [IO.File]::WriteAllText((Join-Path $package 'Cargo.toml'), $manifest)
         [IO.File]::WriteAllText((Join-Path $package 'src/main.rs'), 'fn main(){println!("{}",env!("CARGO_PKG_VERSION"));}')
         $desktop = @'
+#![windows_subsystem = "windows"]
 fn main() {
     assert_eq!(std::env::args().nth(1).unwrap(), "--self-check");
     println!(r#"{{"desktop_version":"{}","matching_cli":true}}"#,env!("CARGO_PKG_VERSION"));
@@ -64,7 +65,7 @@ fn main() {
     Assert-Refusal 'Cargo update failed'
     if ((& (Join-Path $bin 'rproj.exe')) -ne '0.27.0') { throw 'Failed update lost A' }
     Add-FixtureVersion '0.28.0'
-    Invoke-RprojCargoUpdate $root $cargo '0.27.0' '0.28.0' $watch {}
+    Invoke-RprojCargoUpdate $root $cargo '0.27.0' '0.28.0' $watch { throw 'Simulated progress failure' }
     if ((& (Join-Path $bin 'rproj.exe')) -ne '0.28.0') { throw 'Retry did not install B' }
     Write-Host 'Cargo update registration, lock, failure, retry and worker checks passed.'
 } finally {
