@@ -16,7 +16,7 @@ license = "MIT"
 readme = "README.md"
 repository = "https://github.com/chatarabdelilah/rproj"
 
-exclude = ["docs/", ".github/", ".codegraph/", "scripts/", "third-party/"]
+exclude = ["/AGENTS.md", "docs/", ".github/", ".codegraph/", "scripts/", "third-party/"]
 keywords = ["roblox", "luau", "rojo", "wally", "scaffold"]
 categories = ["command-line-utilities", "development-tools", "game-development"]
 

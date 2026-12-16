@@ -172,7 +172,9 @@ release alignment. Only the owner publishes the crates.
    Include the exact version, any prerelease suffix and concise verification evidence.
    Address feedback and verify all applicable CI.
 7. Follow [delivery](../AGENTS.md#delivery) through squash merge, verification of
-   merged `main` CI and safe cleanup.
+   merged `main` CI and safe cleanup. Confirm the `package` job succeeded on the
+   exact push commit before publication. Documentation runs that skip packaging
+   cannot qualify a release.
 8. Give the owner the [publication commands](#cargo-publication) only with a ready
    candidate, clean checkout and recorded residual risks.
 

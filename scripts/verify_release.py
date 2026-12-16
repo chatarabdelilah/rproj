@@ -88,6 +88,12 @@ def verify_candidate(version, commit):
     runs = github(f"actions/workflows/ci.yml/runs?branch=main&event=push&head_sha={commit}")
     require(runs["workflow_runs"] and runs["workflow_runs"][0]["conclusion"] == "success"
             and runs["workflow_runs"][0]["head_sha"] == commit, "Missing successful main CI")
+    # Documentation runs can be green without building either tarball.
+    run_id = runs["workflow_runs"][0]["id"]
+    jobs = github(f"actions/runs/{run_id}/jobs?filter=latest&per_page=100")
+    require(any(job["name"] == "package" and job["conclusion"] == "success"
+                and job["head_sha"] == commit for job in jobs["jobs"]),
+            "Missing successful package job on the release commit")
 
     def source(path):
         return git("show", f"{commit}:{path}")
