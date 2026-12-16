@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.29.1
+
+- Let Desktop use a compatible installed Rust toolchain for updates when the active
+  compiler is too old. Your rustup default stays unchanged.
+
 ## 0.29.0
 
 - Require Rust 1.100.1 for both Desktop and CLI-only installs so Cargo can
