@@ -154,8 +154,8 @@ write fails. See [file replacement](../src/file_replace.rs) and
 checks workflows with actionlint and checks local Markdown links and fragments
 with lychee offline.
 
-On pull requests and pushes, [routing](../scripts/ci_route.py) stops after
-validation only for edits to existing documents on the allowlist. These include
+On pull requests and pushes, [routing](../scripts/ci_route.py) skips builds
+only for edits to existing documents on the allowlist. These include
 `AGENTS.md` and this file. Cargo excludes them from the package. Changes to
 `README.md`, `CHANGELOG.md`, release notes or any unlisted file run full CI.
 Renames, mixed changes and uncertain comparisons also run full CI.
@@ -166,6 +166,13 @@ builds both Cargo archives in a fresh target directory. The Desktop job checks
 the compiler against the `rproj` manifest minimum before installing both binaries
 in isolation. Full pull request and push runs also check the official Wally
 Package Types binary on Linux.
+
+On pull requests, `pr-checks` runs even if validation fails. It requires successful
+validation and checks the results of the core, test, Wally, package and Desktop jobs.
+All five groups must succeed for full CI or be skipped for documentation. Skipped
+matrices report different names, so [branch protection](contributing.md#workflow-names)
+uses the same two checks for both routes. Release verification still requires a
+successful `package` job on the exact `main` push.
 
 The weekly schedule checks only badge freshness. Manual runs include badges
 and full Rust checks. Select the macOS option in **Run workflow** to include

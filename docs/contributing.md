@@ -160,6 +160,16 @@ names. For new or renamed jobs, match the kebab-case job ID and display
 name, appending matrix values to the display name for matrix jobs. Coordinate
 renames with required check updates.
 
+The `Protect main` ruleset requires an up-to-date PR, resolved conversations
+and passing results for `validate` and `pr-checks` from GitHub Actions. It blocks
+force pushes and branch deletion, with no bypass actors. The approval count is
+zero so the maintainer can merge their own PRs. When adding a required build,
+include it in the [PR gate](architecture.md#4-verification) and check both routes.
+
+GitHub requires full commit SHAs for actions. Verify each revision upstream and
+keep the corresponding tag or branch in a comment beside the pin. CI uses
+read-only access. Only the release finalization job requests write access.
+
 ### Review & Merge
 
 - Fetch origin and inspect `git diff origin/main...HEAD` and
