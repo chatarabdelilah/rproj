@@ -11,6 +11,8 @@ import verify_release as release
 
 VERSION = "1.2.3-alpha.1"
 SHA = "a" * 40
+RUNS = {"workflow_runs": [{"id": 123, "head_sha": SHA, "conclusion": "success"}]}
+PACKAGE = {"name": "package", "head_sha": SHA, "conclusion": "success"}
 NOTES = "Test notes"
 REF = {"object": {"type": "tag", "sha": "b" * 40}}
 TAG = {"tag": VERSION, "object": {"type": "commit", "sha": SHA}}
@@ -65,17 +67,26 @@ class PublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "main CI"):
             release.verify_candidate(VERSION, SHA)
 
+    @patch.object(release, "git", return_value=SHA)
+    def test_require_verified_packages(self, git):
+        for jobs in [[], [dict(PACKAGE, conclusion="skipped")],
+                     [dict(PACKAGE, name="validate")], [dict(PACKAGE, head_sha="b" * 40)]]:
+            with self.subTest(jobs=jobs), patch.object(release, "github",
+                                                       side_effect=[RUNS, {"jobs": jobs}]):
+                with self.assertRaisesRegex(ValueError, "package job"):
+                    release.verify_candidate(VERSION, SHA)
+
     @patch.object(release, "verify_crate", side_effect=[None, ValueError("unpublished")])
     @patch.object(release, "github")
     @patch.object(release, "git")
     def test_second_archive_failure_blocks_writes(self, git, github, verify):
         lock = "".join(f'[[package]]\nname="{n}"\nversion="{VERSION}"\n' for n in release.CRATES)
         git.side_effect = [SHA, manifest("rproj-core"), manifest("rproj"), lock, NOTES, f"## {VERSION}"]
-        github.return_value = {"workflow_runs": [{"head_sha": SHA, "conclusion": "success"}]}
+        github.side_effect = [RUNS, {"jobs": [PACKAGE]}]
         with self.assertRaisesRegex(ValueError, "unpublished"):
             release.verify_candidate(VERSION, SHA)
         self.assertEqual([call.args[0] for call in verify.call_args_list], ["rproj-core", "rproj"])
-        self.assertEqual(github.call_count, 1)
+        self.assertEqual(github.call_count, 2)
 
 
 class FinalizationTests(unittest.TestCase):

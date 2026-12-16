@@ -1,5 +1,3 @@
-# Every choice here is deliberate, including the omissions - see the
-# comments, and docs/architecture.md for the measurements behind them.
 name: CI
 
 on:
@@ -12,27 +10,62 @@ on:
         description: Also run shared core tests and Clippy on macOS
         type: boolean
         default: false
-  # Weekly, for the badge-freshness job at the bottom. Nothing else uses
-  # it: the build and test jobs are deterministic given the lockfile, so
-  # running those on a timer would only ever report Actions outages.
+  # Only badge freshness needs a weekly run.
   schedule:
     - cron: "0 6 * * 1"
 
-# A second push to the same branch cancels the first. Without this, a
-# busy branch queues runs that are obsolete before they start.
+# Supersede stale PR runs, but a later docs push must never cancel full
+# verification of an earlier main commit. Keep manual and weekly runs separate.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
-  # Fail the build if the lockfile would change. Without it, CI can
-  # quietly resolve a different graph than the one that was tested.
   CARGO_NET_RETRY: 3
 
 jobs:
+  validate:
+    name: validate
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      route: ${{ steps.scope.outputs.route }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Test CI routing and release recovery offline
+        run: |
+          python3 -B scripts/test_ci_route.py
+          python3 -B scripts/test_verify_release.py
+      - name: Select CI checks
+        id: scope
+        run: python3 -B scripts/ci_route.py
+      - name: Check workflows with actionlint
+        run: |
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+      - name: Check local Markdown links and fragments with lychee
+        run: |
+          curl -fsSL --retry 3 https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz -o "$RUNNER_TEMP/lychee.tar.gz"
+          echo "1f4e0ef7f6554a6ed33dd7ac144fb2e1bbed98598e7af973042fc5cd43951c9a  $RUNNER_TEMP/lychee.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/lychee.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 lychee-x86_64-unknown-linux-gnu/lychee
+          "$RUNNER_TEMP/lychee" --offline --include-fragments --no-progress AGENTS.md 'docs/**/*.md' README.md CHANGELOG.md
+
+  # The scheduled run skips validate and its dependents. Only an explicit
+  # documentation result may skip compilation after successful validation.
   core:
     name: shared core (${{ matrix.os }})
+    needs: validate
+    if: needs.validate.outputs.route != 'docs'
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -50,6 +83,9 @@ jobs:
 
   test:
     name: test (${{ matrix.toolchain }} on ${{ matrix.os }})
+    needs: validate
+    if: needs.validate.outputs.route != 'docs'
+    timeout-minutes: 30
     runs-on: ${{ matrix.os }}
     strategy:
       # Learn about every leg, not just the first to fail.
@@ -75,7 +111,11 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
-          components: clippy, rustfmt
+          components: ${{ matrix.toolchain == 'stable' && 'clippy, rustfmt' || '' }}
+
+      - name: Format
+        if: matrix.toolchain == 'stable'
+        run: cargo fmt --all --check
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
@@ -105,14 +145,12 @@ jobs:
         if: matrix.toolchain == 'stable'
         run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
 
-      - name: Format
-        if: matrix.toolchain == 'stable'
-        run: cargo fmt --all --check
-
   wpt-release:
     name: released Wally types (Linux)
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    needs: validate
+    if: needs.validate.outputs.route != 'docs' && (github.event_name == 'push' || github.event_name == 'pull_request')
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
@@ -133,7 +171,10 @@ jobs:
 
   package:
     name: package
+    needs: validate
+    if: needs.validate.outputs.route != 'docs'
     runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -143,7 +184,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: package
+          # Each verification uses a fresh target. Restore only registry data.
+          key: package-registry
+          cache-targets: false
 
       - name: Test release verification and recovery offline
         run: python -B scripts/test_verify_release.py
@@ -158,7 +201,8 @@ jobs:
   desktop:
     name: desktop (Windows Cargo install)
     runs-on: windows-latest
-    if: github.event_name != 'schedule'
+    needs: validate
+    if: needs.validate.outputs.route != 'docs'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -195,6 +239,7 @@ jobs:
   badges:
     name: badge freshness
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     # Schedule and manual only. A catalog badge going stale is not caused
     # by a push, so checking it on every push would spend API calls and
     # reviewer attention on a question no commit changed.
