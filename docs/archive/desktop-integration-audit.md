@@ -25,9 +25,11 @@ difference. All rows retain unverified real-window/platform gates. Delivery
 links identify merged PRs with recorded reviewed-head/main CI. Their merge state
 and delivery ledgers were checked during this audit.
 
-| Inventory row | Class | Current implementation and automated evidence | Delivery / historical scope |
+For retired terminal files, use `git show c5c4f87:<path>` with the paths below.
+
+| Inventory row | Class | Implementation and automated evidence at audit time | Delivery / historical scope |
 | --- | --- | --- | --- |
-| Bare rproj / Home | A, G, D | [CLI Home](../../src/commands/hub.rs), [hub tests](../../tests/hub.rs), [desktop shell](../../crates/rproj-desktop/src/workbench.rs); all six destinations reachable; aggregate readiness/update summary absent | Destination deliveries below; default CLI launch is intentional |
+| Bare rproj / Home | A, G, D | CLI Home (`src/commands/hub.rs`), hub tests (`tests/hub.rs`), [desktop shell](../../crates/rproj-desktop/src/workbench.rs); all six destinations reachable; aggregate readiness/update summary absent | Destination deliveries below; default CLI launch is intentional |
 | rproj app | A | [Explicit launcher and inline tests](../../src/commands/app.rs); portable smoke checks | [Soft/Watch #111](https://github.com/chatarabdelilah/rproj/pull/111); version/self-check do not open a window |
 | inspect | A, H | [Core inspection](../../crates/rproj-core/src/inspection.rs), [inspection tests](../../tests/inspection.rs), [shell tests](../../crates/rproj-desktop/src/workbench/ui_tests.rs) | #111; historical Overview/Dependencies navigation only |
 | Projects browser | A | [Browser](../../crates/rproj-desktop/src/workbench/projects.rs), [preview/Open tests](../../crates/rproj-desktop/src/workbench/projects/tests.rs), [discovery](../../crates/rproj-core/src/project_discovery.rs) | [#146](https://github.com/chatarabdelilah/rproj/pull/146), [evidence](desktop-projects-browser-native.md) |
@@ -41,10 +43,10 @@ and delivery ledgers were checked during this audit.
 | Foreground Watch | D | [CLI Watch](../../src/commands/watch.rs), [worker fixtures](../../tests/workbench.rs); desktop deliberately uses detached Watch | [#111](https://github.com/chatarabdelilah/rproj/pull/111); no duplicate foreground native mode required |
 | Persistent Watch | A, H | [Operation bridge](../../crates/rproj-core/src/operations.rs), [desktop tests](../../crates/rproj-desktop/src/workbench/ui_tests.rs), [worker fixtures](../../tests/workbench.rs) | #111; owner confirmed Start → Switch → Stop, not complete close/Escape matrix |
 | Checks | A, H | [Worker dispatch](../../src/workbench.rs), [Activity/control tests](../../crates/rproj-desktop/src/workbench/ui_tests.rs) | #111; historical responsive probe/filter observation; no public check command implied |
-| Test | A, G | [CLI arguments](../../src/cli.rs), [terminal action](../../src/commands/projects.rs), [worker](../../src/workbench.rs), [fixtures](../../tests/test_workflow.rs) | Existing default Test; no native custom arguments, matching Ratatui; real runner prerequisites unverified |
+| Test | A, G | [CLI arguments](../../src/cli.rs), terminal action (`src/commands/projects.rs`), [worker](../../src/workbench.rs), [fixtures](../../tests/test_workflow.rs) | Existing default Test; no native custom arguments, matching Ratatui; real runner prerequisites unverified |
 | Copy Source | A | [Shared collector](../../crates/rproj-core/src/source_copy.rs), [native tests](../../crates/rproj-desktop/src/workbench/source_copy/tests.rs) | [#152](https://github.com/chatarabdelilah/rproj/pull/152), [evidence](desktop-copy-source-native.md); OS clipboard unverified |
 | Catalog | A | [Bundled guides](../../crates/rproj-core/src/catalog/browser.rs), [native tests](../../crates/rproj-desktop/src/workbench/library/tests.rs), [terminal compatibility](../../tests/catalog_compatibility.rs) | [#149](https://github.com/chatarabdelilah/rproj/pull/149), [evidence](desktop-catalog-native.md); OS clipboard/browser unverified |
-| Saved Setups | A | [Terminal manager](../../src/commands/saved_setups.rs), [native controller](../../crates/rproj-desktop/src/workbench/saved_setups/controller.rs), [tests](../../crates/rproj-desktop/src/workbench/saved_setups/ui_tests.rs) | [#138](https://github.com/chatarabdelilah/rproj/pull/138), [evidence](desktop-saved-setups-native.md) |
+| Saved Setups | A | Terminal manager (`src/commands/saved_setups.rs`), [native controller](../../crates/rproj-desktop/src/workbench/saved_setups/controller.rs), [tests](../../crates/rproj-desktop/src/workbench/saved_setups/ui_tests.rs) | [PR #138 evidence](desktop-saved-setups-native.md#evidence) |
 
 Opening unrecorded folders for native settings, or collecting source without a
 worker/record, is intentional. Ratatui's Projects menu first checks project
