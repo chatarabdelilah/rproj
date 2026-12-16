@@ -29,7 +29,10 @@ For the CLI alone, use `cargo install rproj --locked --no-default-features`.
 Desktop checks crates.io at startup and when you select **Check for updates**.
 For a crates.io install, choose **Update rproj**. Desktop checks the Windows SDK
 and builds a tiny offline program with Cargo. If a check fails, follow the
-guidance and retry. Desktop leaves your Rust toolchain unchanged.
+guidance and retry. If Rust is too old, Desktop tries installed native
+MSVC releases through rustup, newest numbered release first, then stable.
+It uses the first passing toolchain for the update only. Your default stays
+unchanged.
 
 Save drafts, finish active work, stop Watch and choose **Restart to update**.
 The update window shows elapsed time and the last build activity Cargo reported.

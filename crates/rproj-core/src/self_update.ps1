@@ -65,6 +65,9 @@ function Invoke-RprojCargoUpdate($root, $cargo, $from, $to, $watch, $progress, $
         $info.WorkingDirectory = $root
         $info.Arguments = "install --color never --locked --registry crates-io --root . --version =$to rproj"
         $info.EnvironmentVariables['RUSTUP_AUTO_INSTALL'] = '0'
+        if ($env:RPROJ_UPDATE_TOOLCHAIN) {
+            $info.EnvironmentVariables['RUSTUP_TOOLCHAIN'] = $env:RPROJ_UPDATE_TOOLCHAIN
+        }
         $info.StandardErrorEncoding = [Text.Encoding]::UTF8
         $info.CreateNoWindow = $true
         $info.UseShellExecute = $false
