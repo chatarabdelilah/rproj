@@ -22,6 +22,10 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
+**[0.29.1](releases/release-notes-0.29.1.md) is the release candidate.**
+Updates started from this version can use another installed Rust toolchain
+when the active compiler is too old.
+
 **[0.29.0](releases/release-notes-0.29.0.md) is the published alpha.**
 Desktop and CLI-only installs both require Rust 1.100.1 or newer.
 The shared library still supports Rust 1.89.

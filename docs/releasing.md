@@ -1,5 +1,10 @@
 # Releasing rproj
 
+The [`0.29.1` candidate](releases/release-notes-0.29.1.md) fixes Desktop updates
+when a compatible Rust toolchain is installed but inactive. Both crates advance
+together. The Rust minimums stay the same. An upgrade from `0.29.0` still uses
+the previous updater. Verify automatic selection on an update started from `0.29.1`.
+
 The published baseline is **[0.29.0](releases/release-notes-0.29.0.md), public alpha**.
 Both crates.io archives record clean commit
 `6630853097edf517f64b8e66001fb96b9d1b8ba9` from
