@@ -21,13 +21,15 @@ fn cli(root: &Path, arguments: &[&str]) -> Output {
 }
 
 #[test]
-fn invalid_inspect_arguments_preserve_absent_and_existing_diagnostic_logs() {
+fn invalid_read_only_commands_preserve_absent_and_existing_diagnostic_logs() {
     for arguments in [
         &["inspect", "--bad-option"][..],
         &["--verbose", "inspect", "--bad-option"],
         &["-v", "inspect", "--bad-option"],
         &["inspect", "first-project", "extra-project"],
         &["inspect", "--json=false"],
+        &["--verbose", "updates", "--bad-option"],
+        &["updates", "first-project", "extra-project"],
     ] {
         for existing_logs in [false, true] {
             let project = TempDir::new().unwrap();
@@ -58,11 +60,12 @@ fn invalid_inspect_arguments_preserve_absent_and_existing_diagnostic_logs() {
 }
 
 #[test]
-fn inspect_as_an_ordinary_argument_does_not_disable_parse_error_logging() {
+fn read_only_command_names_as_arguments_do_not_disable_parse_error_logging() {
     for arguments in [
         &["new", "inspect", "--bad-option"][..],
         &["--verbose", "new", "--like", "inspect", "--bad-option"],
         &["info", "inspect", "--bad-option"],
+        &["new", "updates", "--bad-option"],
         &["--bad-option", "inspect"],
     ] {
         let project = TempDir::new().unwrap();
