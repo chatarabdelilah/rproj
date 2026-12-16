@@ -22,22 +22,17 @@ rproj connects existing tools, explains choices, derives coherent configuration,
 
 ## Current State
 
-**[0.29.1](releases/release-notes-0.29.1.md) is the release candidate.**
+**[`0.29.1`](releases/release-notes-0.29.1.md) is the published alpha.**
 Updates started from this version can use another installed Rust toolchain
 when the active compiler is too old.
 
-**[0.29.0](releases/release-notes-0.29.0.md) is the published alpha.**
-Desktop and CLI-only installs both require Rust 1.100.1 or newer.
-The shared library still supports Rust 1.89.
-
 On Windows, `cargo install rproj` builds Desktop and its matching CLI.
-The [GitHub prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/0.29.0)
-contains release notes only.
+Desktop and CLI-only installs both require Rust `1.100.1` or newer.
+The shared library still supports Rust `1.89`.
 
-An isolated Windows upgrade from crates.io passed using the 0.28.0 helper.
-Both 0.28.0 and 0.29.0 passed the CLI, Desktop worker and Cargo registration
-checks. [Interactive update and recovery checks](windows-install-acceptance.md)
-remain open.
+The owner confirmed the [Desktop upgrade](windows-install-acceptance.md)
+from `0.29.0` to `0.29.1`. Live toolchain selection and interactive failure
+recovery still need verification.
 
 The desktop workbench is the primary interactive interface. Run `rproj app`
 to open it or run a direct command from the terminal. Bare `rproj` prints usage.
