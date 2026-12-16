@@ -40,8 +40,22 @@ Record live crates.io installation and real-window updates separately.
    then restore connectivity and retry. Break pair verification separately.
    Expect a selectable repair command for the original root if ownership is
    clear. If launch alone fails, try **Reopen Desktop** without rebuilding.
-5. Upgrade an isolated 0.28.0 install from crates.io to 0.29.0 to exercise
-   the new helper against a real release.
+5. When a newer release is available, start an isolated update from `0.29.1`
+   with an older active compiler and a compatible MSVC toolchain installed.
+   Verify that the update succeeds and the rustup default stays unchanged.
+
+## Desktop Upgrade From `0.29.0` to `0.29.1`
+
+On December 16, 2026, the owner confirmed that the built-in Desktop updater
+successfully upgraded `0.29.0` to `0.29.1`. The update ran through the
+`0.29.0` updater. Automatic toolchain selection first runs on updates
+started from `0.29.1`.
+
+During release preparation, the offline readiness test passed with Rust
+`1.99.0` active and `1.100.1` installed. Separately, the Windows PowerShell
+fixture `scripts/test-cargo-update.ps1 -Window` passed recovery and relaunch
+checks with the toolchain override. Interactive failure recovery with a
+published installation remains open.
 
 ## Published Upgrade From 0.28.0 to 0.29.0
 

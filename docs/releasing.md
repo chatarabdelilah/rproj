@@ -1,11 +1,20 @@
 # Releasing rproj
 
-The [`0.29.1` candidate](releases/release-notes-0.29.1.md) fixes Desktop updates
-when a compatible Rust toolchain is installed but inactive. Both crates advance
-together. The Rust minimums stay the same. An upgrade from `0.29.0` still uses
-the previous updater. Verify automatic selection on an update started from `0.29.1`.
+The published baseline is **[`0.29.1`](releases/release-notes-0.29.1.md), public alpha**.
+Both crates.io archives record clean commit
+`30a85792de75c77a8c799fa8e9e59eb8f87bc761` from PR #272.
+Main CI run `49722509121` and read-only verification run `49724169339` passed.
+GitHub Actions run `49724234841` verified both archives again, created the
+annotated `0.29.1` tag at that commit and published the notes-only prerelease.
+The owner confirmed the [Desktop upgrade from `0.29.0`](windows-install-acceptance.md).
+Use Rust `1.100.1` for packaging and publication.
 
-The published baseline is **[0.29.0](releases/release-notes-0.29.0.md), public alpha**.
+| Published crate | SHA-256 verified against the crates.io index |
+| --- | --- |
+| [`rproj-core`](https://crates.io/crates/rproj-core/0.29.1) | `32c35f72666f1be60217698f7ec320f89cc9648231b7ffa62c2ad7c3998fbb4d` |
+| [`rproj`](https://crates.io/crates/rproj/0.29.1) | `05ab4fd3626ef8111f9f87ce878e4e3364569db1fdb8d86c7fc3cb95a5d620b5` |
+
+The previous published baseline was **[`0.29.0`](releases/release-notes-0.29.0.md), public alpha**.
 Both crates.io archives record clean commit
 `6630853097edf517f64b8e66001fb96b9d1b8ba9` from
 [PR #267](https://github.com/chatarabdelilah/rproj/pull/267).
@@ -14,8 +23,7 @@ and [read-only verification](https://github.com/chatarabdelilah/rproj/actions/ru
 passed. [GitHub Actions](https://github.com/chatarabdelilah/rproj/actions/runs/49677682128)
 rechecked both archives and created the annotated `0.29.0` tag at that commit
 and the [notes-only prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/0.29.0).
-Use Rust 1.100.1 for packaging and publication. CLI-only installs now require
-the same minimum compiler as Desktop.
+This release raised the CLI-only Rust minimum to match Desktop.
 
 | Published crate | SHA-256 verified against the crates.io index |
 | --- | --- |
