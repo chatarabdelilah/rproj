@@ -1,6 +1,12 @@
 # Release-Hardening Audit
 
-**Status as of November 29, 2026.** These entries record observations at the stated dates. The [November 23 decision](desktop-memory-investigation.md) lifted the Windows preview pause. See the [current roadmap](../plan.md#current-state) for current development and acceptance priorities.
+**Historical evidence through November 29, 2026**
+
+Search by date, version or workflow and read the matching section. Results and
+instructions apply to the revisions recorded there. The [November 23 decision](desktop-memory-investigation.md)
+lifted the Windows preview pause. See the [current roadmap](../plan.md#current-state)
+for priorities and [Windows acceptance](../windows-install-acceptance.md) for later
+Cargo installation and update checks.
 
 ## November 28 — 0.24.0 Windows desktop acceptance
 
@@ -130,7 +136,7 @@ The October report establishes a sequence from recollection. Event times,
 desktop process exit and memory recovery are unknown. The no-launch review
 found insufficient evidence to attribute the memory warnings to rproj or a
 capture process, or to connect them to the display-wake failure. Native
-acceptance stays paused. The [investigation](desktop-memory-investigation.md#conditions-for-one-later-observation)
+acceptance stays paused. The [investigation](desktop-memory-investigation.md#historical-november-20-observation-plan)
 defines the measurements and stop conditions for one separately approved run.
 
 ## Reviewed updates in the Windows workbench

@@ -36,8 +36,8 @@ comparison or a promise to reduce rproj to that size.
 ### 1. Creation duplicates selection policy, not the scaffold executor
 
 [`new::pick_capabilities`](../../src/commands/new.rs) and
-[`creation::Draft::open/accept`](../../src/commands/creation/model.rs) independently
-filter capability implementations, hide the Open Cloud implementation from the
+`creation::Draft::open/accept` (see `git show a13e4db:src/commands/creation/model.rs`)
+independently filter capability implementations, hide the Open Cloud implementation from the
 runner picker, sort choices, and route Jest to its backend choice. They also
 handle missing requirements differently: direct prompts skip an unsupported
 selection with a message; the Ratatui draft asks for correction.

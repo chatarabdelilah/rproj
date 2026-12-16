@@ -1,6 +1,9 @@
 # rproj - UX Direction
 
-This describes the current interaction contract and subsequent direction. Historical milestones are in [the roadmap](../plan.md); implementation details belong in [architecture](../architecture.md).
+This document records the earlier terminal design. For Desktop, see the
+[current roadmap](../plan.md#current-state) and [architecture](../architecture.md).
+The [roadmap history](roadmap-current-state-history.md#delivered-history) lists
+earlier milestones.
 
 ## Product Principle
 

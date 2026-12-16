@@ -1,6 +1,8 @@
 # Desktop transition
 
-The Windows retirement acceptance is recorded in the [current roadmap](../plan.md#current-state). The remainder of this document describes the transition as originally planned.
+The [roadmap history](roadmap-current-state-history.md#current-state) records Windows
+acceptance and Ratatui retirement. See the [current roadmap](../plan.md#current-state)
+for active priorities. The original transition plan follows.
 
 Approved October 8, 2026. This supersedes the Ratatui-only direction, not the
 retirement of Tauri, model import, or embedded replacements for external tools.
