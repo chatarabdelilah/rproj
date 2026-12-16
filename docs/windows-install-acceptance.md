@@ -40,8 +40,21 @@ Record live crates.io installation and real-window updates separately.
    then restore connectivity and retry. Break pair verification separately.
    Expect a selectable repair command for the original root if ownership is
    clear. If launch alone fails, try **Reopen Desktop** without rebuilding.
-5. When a later version is published, upgrade an isolated 0.28.0 install
-   from crates.io to exercise the new helper against a real release.
+5. Upgrade an isolated 0.28.0 install from crates.io to 0.29.0 to exercise
+   the new helper against a real release.
+
+## Published Upgrade From 0.28.0 to 0.29.0
+
+On Windows build 26300 with PowerShell 7.7.0 and Rust and Cargo 1.100.1,
+an isolated locked install of 0.28.0 from crates.io upgraded to 0.29.0.
+The test used a disposable profile, install root, build directory and Watch
+directory. It invoked `Invoke-RprojCargoUpdate` directly from the helper
+whose contents matched the `0.28.0` tag.
+
+The helper reported compilation, replacement and verification. Before and
+after the upgrade, `rproj --version` reported the expected version, Desktop's
+self-check confirmed the matching CLI and Cargo registered both executables.
+Interactive progress, relaunch and recovery remain unverified.
 
 ## Published upgrade from 0.27.0 to 0.28.0
 
@@ -52,5 +65,5 @@ disposable install root, profile and Watch directory. Before and after the
 upgrade, the CLI reported the expected version, Desktop's self-check verified
 its version and matching worker, and Cargo registered both executables.
 
-The test invoked the original helper directly. Interactive Desktop controls
-and a live upgrade starting from the new helper remain unverified.
+The test invoked the original helper directly. It did not exercise
+interactive Desktop controls.

@@ -1,12 +1,23 @@
 # Releasing rproj
 
-The [0.29.0 candidate](releases/release-notes-0.29.0.md) raises the
-CLI-only Rust minimum to 1.100.1, matching Desktop. Both packages advance
-to the next minor version because this changes compiler compatibility.
-Use Rust 1.100.1 for packaging and publication. Verify the update from
-0.28.0 separately after publication.
+The published baseline is **[0.29.0](releases/release-notes-0.29.0.md), public alpha**.
+Both crates.io archives record clean commit
+`6630853097edf517f64b8e66001fb96b9d1b8ba9` from
+[PR #267](https://github.com/chatarabdelilah/rproj/pull/267).
+[Main CI](https://github.com/chatarabdelilah/rproj/actions/runs/49675759025)
+and [read-only verification](https://github.com/chatarabdelilah/rproj/actions/runs/49677585089)
+passed. [GitHub Actions](https://github.com/chatarabdelilah/rproj/actions/runs/49677682128)
+rechecked both archives and created the annotated `0.29.0` tag at that commit
+and the [notes-only prerelease](https://github.com/chatarabdelilah/rproj/releases/tag/0.29.0).
+Use Rust 1.100.1 for packaging and publication. CLI-only installs now require
+the same minimum compiler as Desktop.
 
-The published baseline is **0.28.0, public alpha**. Both crates.io archives
+| Published crate | SHA-256 verified against the crates.io index |
+| --- | --- |
+| rproj-core | `c3a79d54f2b54267c4e00cc98c7166fcc0356794c6f91e92a7b2b17c518f2948` |
+| rproj | `d2ce9d87f7a9698611f63be0fe50b3bc78defe3c034ffd81faa4800b66299548` |
+
+The previous published baseline was **0.28.0, public alpha**. Both crates.io archives
 record clean commit `8928821f3574e69d97721d05955060d38b682939` from
 [PR #264](https://github.com/chatarabdelilah/rproj/pull/264).
 [Main CI](https://github.com/chatarabdelilah/rproj/actions/runs/49580901460)
