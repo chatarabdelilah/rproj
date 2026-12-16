@@ -117,14 +117,15 @@ In `.gitignore` files...
 
 ## Testing
 
-Reuse coverage first. Add the smallest set of tests that protects meaningful behavior,
-a demonstrated regression or an important uncovered contract. Documentation,
-formatting, mechanical, type-only and already-covered changes need no automatic
-test additions. Never add redundant matrices, fixtures, abstractions or production
-refactoring to meet a test quota.
+Reuse coverage first. Add or update the smallest useful set of automated tests for
+meaningful behavior, demonstrated regressions or important uncovered contracts.
+Choose cases in proportion to risk. Documentation, formatting, mechanical, type-only
+and already-covered changes need no automatic test additions. Never add redundant
+matrices, fixtures, abstractions or production refactoring to meet a test quota.
 
-1. Assert observable outputs and contracts. Avoid internal call counts, incidental
-   snapshots and tests of logic defined only in tests.
+1. Assert observable outputs and contracts at the appropriate layer. Avoid internal
+   call counts, incidental bookkeeping and exact snapshots of implementation details.
+   Do not test logic defined only in tests to inflate coverage.
 2. Mock I/O boundaries such as storage and network access. Exercise the real decision
    logic. Separate it from I/O where that improves design and testability.
 3. Include edge and failure cases for plausible risks.
@@ -144,8 +145,8 @@ gates. Capture summaries and failures. Release candidates also require the
 
 ### Commits & PR Text
 
-Never co-author yourself. Use sentence case for commit messages and PR titles.
-Omit conventional commit prefixes and avoid colons.
+Never co-author yourself. Start commit messages and PR titles with a capital letter.
+Use sentence case, omit conventional commit prefixes and avoid colons.
 
 Write about two short sentences in one paragraph explaining what changed and why.
 Use inline Markdown and backticks for technical content. Skip headings, checklists,
@@ -165,9 +166,9 @@ renames with required check updates.
   `git log origin/main..HEAD`. Review every commit and the full diff against the PR
   base. Update the title and description to cover the final scope and verification.
 - Monitor PR and post-merge CI continuously with `gh run watch` or poll every
-  30 to 60 seconds. Read failures, fix and recheck until all applicable jobs pass.
-  For missing checks, compare triggers, skipped jobs and actual names with branch
-  protection. Never weaken or bypass protection.
+  30 to 60 seconds. Read failure logs, investigate, fix and recheck until all
+  applicable jobs pass. For missing checks, compare triggers, skipped jobs and
+  actual names with branch protection. Never weaken or bypass protection.
 - Before merging, retrieve every review body, inline comment and thread across all
   pages. Answer each actionable comment in its thread. Push valid fixes and cite
   the fixing SHA. Answer questions and explain disagreements technically. Resolve
