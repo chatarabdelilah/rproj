@@ -359,11 +359,23 @@ Do not invoke another review from inside a review.
   do not add comments just to satisfy a docstring-percentage advisory.
 - Missing prerequisites and ignored tests are not passes. Do not provision
   machine-wide applications or replace user data merely to complete an audit.
+
+## CodeGraph in Worktrees
+
 - When `.codegraph/` exists, use CodeGraph before searching unfamiliar code.
-  Fall back to focused source reads if its results are missing or stale.
-- For routine CodeGraph lookups, name the crate/file and specific symbols and
-  start with `maxFiles: 2` to `4` (`--max-files` in the CLI). Avoid broad names
-  such as `run` alone; expand only when the returned call path requires it.
+  The tracked `.codegraph/.gitignore` creates this directory in fresh checkouts.
+  Each worktree needs its own index. Never copy or share the primary database.
+- Before the first lookup in each checkout, run `codegraph status --strict --json .`
+  from its root. Plain `status` can exit successfully with no index. Verify
+  `projectPath` matches the active checkout before changing the index.
+- In a new task worktree with `initialized: false`, run `codegraph init --yes .`.
+  For an existing index with pending file changes, run `codegraph sync .`.
+  Repeat the strict check after either command.
+- Pass the absolute checkout root as `projectPath` to `codegraph_explore` or run
+  `codegraph explore` from that root. Name the crate/file and specific symbols.
+  Start with `maxFiles: 2` to `4` (`--max-files` in the CLI).
+- If the CLI is unavailable, the strict check still fails, the path differs or
+  results are missing or stale, use focused source reads in the active checkout.
 
 ## Repository Privacy
 
