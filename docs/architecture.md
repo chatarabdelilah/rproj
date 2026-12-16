@@ -149,15 +149,27 @@ write fails. See [file replacement](../src/file_replace.rs) and
 
 ## 4. Verification
 
-[Repository CI](../.github/workflows/ci.yml) runs Windows CLI and core checks
-on stable and Rust 1.100.1. It also tests the shared core on Windows with
-Rust 1.89 and runs core tests and Clippy on Linux.
-While hosted ARM runners are scarce, macOS shared core checks are manual
-only. Select the macOS option in **Run workflow** to include them. Pushes,
-pull requests, schedules and default manual runs omit macOS.
-CI verifies the Cargo packages on Windows and the official Wally Package Types
-binary on Linux. The Windows desktop job verifies that its compiler matches
-the `rproj` manifest minimum before installing both binaries in isolation.
+[Repository CI](../.github/workflows/ci.yml) starts pull requests, pushes to
+`main` and manual runs with `validate`. It tests routing and release recovery,
+checks workflows with actionlint and checks local Markdown links and fragments
+with lychee offline.
+
+On pull requests and pushes, [routing](../scripts/ci_route.py) stops after
+validation only for edits to existing documents on the allowlist. These include
+`AGENTS.md` and this file. Cargo excludes them from the package. Changes to
+`README.md`, `CHANGELOG.md`, release notes or any unlisted file run full CI.
+Renames, mixed changes and uncertain comparisons also run full CI.
+
+Full CI tests the Windows CLI and core on stable and Rust `1.100.1`, tests core
+on Windows with Rust `1.89` and runs core tests and Clippy on Linux. Windows
+builds both Cargo archives in a fresh target directory. The Desktop job checks
+the compiler against the `rproj` manifest minimum before installing both binaries
+in isolation. Full pull request and push runs also check the official Wally
+Package Types binary on Linux.
+
+The weekly schedule checks only badge freshness. Manual runs include badges
+and full Rust checks. Select the macOS option in **Run workflow** to include
+macOS core tests and Clippy.
 
 Source tests cover command behavior and worker and filesystem boundaries.
 Desktop tests cover workflow state and headless interaction. Real Windows
