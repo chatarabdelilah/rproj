@@ -8,6 +8,8 @@ fn unsupported_sources_are_reported_without_writes_by_cli_and_worker() {
     let invoke = |args: &[&str]| {
         let output = Command::new(env!("CARGO_BIN_EXE_rproj"))
             .current_dir(root.path())
+            .env("RPROJ_LOG_DIR", root.path().join("diagnostic-logs"))
+            .env_remove("RPROJ_NO_LOG")
             .args(args)
             .output()
             .unwrap();
