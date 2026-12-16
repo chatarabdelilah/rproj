@@ -20,6 +20,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_NET_RETRY: 3
@@ -30,12 +33,10 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
     outputs:
       route: ${{ steps.scope.outputs.route }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           fetch-depth: 2
           persist-credentials: false
@@ -73,11 +74,14 @@ jobs:
         # Keep hosted macOS runner queues off the automatic CI path.
         os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest","macos-latest"]' || '["ubuntu-latest"]') }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked -p rproj-core --all-features
       - run: cargo clippy --locked -p rproj-core --all-targets --all-features -- -D warnings
 
@@ -101,14 +105,16 @@ jobs:
 
     steps:
       - name: Check out
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
         # No `submodules:` - this repository has none. Add `submodules: true`
         # the day it does; the failure otherwise is an empty directory and a
         # confusing "file not found".
         # No `fetch-depth: 0` - nothing here needs history.
 
       - name: Install the toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ matrix.toolchain }}
           components: ${{ matrix.toolchain == 'stable' && 'clippy, rustfmt' || '' }}
@@ -118,7 +124,7 @@ jobs:
         run: cargo fmt --all --check
 
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.toolchain }}
 
@@ -152,9 +158,13 @@ jobs:
     if: needs.validate.outputs.route != 'docs' && (github.event_name == 'push' || github.event_name == 'pull_request')
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: wpt-release-linux
       - name: Verify official wally-package-types 1.7.0
@@ -176,13 +186,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: '1.100.1'
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Each verification uses a fresh target. Restore only registry data.
           key: package-registry
@@ -196,7 +208,8 @@ jobs:
       # needed by the build. A unique local registry path prevents Cargo
       # from reusing an older cached core archive at an unreleased version.
       - name: Verify the crate packages and builds from its tarball
-        run: cargo package --locked -p rproj-core -p rproj --target-dir target/package-check-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: pwsh
+        run: cargo package --locked -p rproj-core -p rproj --target-dir "target/package-check-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
 
   desktop:
     name: desktop (Windows Cargo install)
@@ -205,13 +218,15 @@ jobs:
     if: needs.validate.outputs.route != 'docs'
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
       - name: Install the desktop toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: '1.100.1'
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: desktop-windows-1.100.1
       - name: Desktop tests
@@ -236,6 +251,36 @@ jobs:
           $check = & (Join-Path $root 'bin/rproj-desktop.exe') --self-check | ConvertFrom-Json
           if ($LASTEXITCODE -or $check.matching_cli -ne $true) { throw 'Missing or mismatched Cargo worker.' }
 
+  # Skipped matrices have different check names. Give branch protection a
+  # stable PR result even when validation fails or jobs are cancelled.
+  pr-checks:
+    # A manual run on the PR head must not publish a skipped required check.
+    name: ${{ github.event_name == 'pull_request' && 'pr-checks' || 'pr-checks (inactive)' }}
+    needs: [validate, core, test, wpt-release, package, desktop]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require the results for the selected route
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        shell: python
+        run: |
+          import json
+          import os
+
+          jobs = json.loads(os.environ["NEEDS"])
+          validation = jobs.pop("validate")
+          if validation["result"] != "success":
+              raise SystemExit("CI validation did not succeed.")
+          route = validation["outputs"]["route"]
+          expected = {"docs": "skipped", "full": "success"}[route]
+          for name, job in jobs.items():
+              if job["result"] != expected:
+                  raise SystemExit(f"{name} reported {job['result']}, expected {expected}.")
+          print(f"Verified the {route} route.")
+
   badges:
     name: badge freshness
     runs-on: ubuntu-latest
@@ -245,11 +290,15 @@ jobs:
     # reviewer attention on a question no commit changed.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: badges
 
