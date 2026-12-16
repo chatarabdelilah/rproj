@@ -36,6 +36,9 @@ and verifies that Cargo tracks both binaries at the current version. The
 from the installation root with the selected Cargo executable. A temporary
 offline build checks the higher of Desktop's Rust 1.100.1 requirement and the
 release's declared minimum. Desktop supplies its build script's SDK lookup.
+When the active compiler is too old, Desktop asks the rustup proxy beside
+Cargo for installed native MSVC releases and repeats the offline build.
+Only the probe and Cargo install receive the selected `RUSTUP_TOOLCHAIN`.
 The probe cannot guarantee that every release dependency will compile.
 
 Desktop checks drafts, active work, teardown and Watch before exit. The

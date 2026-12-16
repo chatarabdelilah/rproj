@@ -196,6 +196,7 @@ fn powershell() -> Result<PathBuf> {
 pub struct Prepared {
     root: PathBuf,
     cargo: PathBuf,
+    toolchain: Option<String>,
     version: Version,
 }
 
@@ -209,10 +210,11 @@ pub fn prepare(release: Release, sdk_check: &str) -> Result<Prepared> {
             && version > Version::parse(env!("CARGO_PKG_VERSION"))?,
         "Expected a newer published rproj version"
     );
-    readiness::check(&root, &cargo, &release.minimum_rust, sdk_check)?;
+    let toolchain = readiness::check(&root, &cargo, &release.minimum_rust, sdk_check)?;
     Ok(Prepared {
         root,
         cargo,
+        toolchain,
         version,
     })
 }
@@ -239,6 +241,7 @@ impl Prepared {
             .env_remove("PSModulePath")
             .env("RUSTUP_AUTO_INSTALL", "0")
             .env("RPROJ_UPDATE_CARGO", self.cargo)
+            .env("RPROJ_UPDATE_TOOLCHAIN", self.toolchain.unwrap_or_default())
             .env("RPROJ_UPDATE_ROOT", &self.root)
             .env("RPROJ_UPDATE_WATCH", watch)
             .env("RPROJ_UPDATE_PARENT", std::process::id().to_string())
