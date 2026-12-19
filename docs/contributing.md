@@ -3,6 +3,31 @@
 Follow the [working agreement](../AGENTS.md). Read the relevant section when
 editing, testing or delivering a change.
 
+## Task Setup
+
+After reading the working agreement and roadmap, run the optional
+[setup helper](../scripts/start.py) from the primary root on `main`...
+
+```powershell
+python -B scripts/start.py improve-setup
+```
+
+Use Python 3.11 or newer, Git, authenticated GitHub CLI and CodeGraph on
+`PATH`. The helper lists worktrees, local status and open PRs, fetches origin
+and creates `codex/improve-setup` at the fetched `origin/main` commit under
+`$CODEX_HOME/worktrees/` (default `~/.codex/worktrees/`). It leaves local files
+such as `.env` behind. Review the output and switch to the printed directory.
+
+If indexing fails, keep the worktree. Check `git worktree list` and the task
+branch before retrying `python -B scripts/start.py --index-only` from its root.
+This checks the reported project path before initialization or sync and verifies
+the result. Follow the [manual fallback](../AGENTS.md#codegraph-in-worktrees)
+if CodeGraph remains unavailable. Keep setup output local.
+
+Run `python -B -m unittest discover -s scripts` for offline script tests.
+Choose [other checks](#testing) by scope and follow the existing
+[review](#review--merge) and [cleanup](#cleanup--repository-health) steps.
+
 ## Style
 
 - Follow established naming, error handling, module structure, tests and abstractions
