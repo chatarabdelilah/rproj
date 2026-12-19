@@ -34,6 +34,9 @@ Verify Git and PR state. Follow linked rules at each step. Search the historical
 
 ## Worktrees & Branches
 
+- From the primary root on `main`, the [setup helper](docs/contributing.md#task-setup)
+  runs the checks below, fetches origin, creates the worktree and sets up CodeGraph.
+  Run `python -B scripts/start.py <task-name>` or follow the manual steps below.
 - Before any file change, run `git worktree list` and `git status --short --branch`.
   Keep the primary checkout on `main`. Run `git fetch origin`, then create a fresh
   Codex-managed external worktree from `origin/main` for every change, including docs.
