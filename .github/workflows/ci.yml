@@ -40,9 +40,10 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Test CI routing and release recovery offline
+      - name: Test CI routing, task setup and release recovery offline
         run: |
           python3 -B scripts/test_ci_route.py
+          python3 -B scripts/test_start.py
           python3 -B scripts/test_verify_release.py
       - name: Select CI checks
         id: scope
