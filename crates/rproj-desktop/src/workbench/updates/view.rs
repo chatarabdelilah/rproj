@@ -2,12 +2,38 @@ use super::*;
 use gpui_kit::{component::button::*, prelude::FluentBuilder};
 
 fn timestamp(time: u64) -> String {
-    i64::try_from(time)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map(|date| date.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| format!("{time} Unix seconds"))
+    // The Gregorian calendar repeats every 400 years. Convert within one cycle
+    // so Jiff's year limit does not truncate the previous display range.
+    const CYCLE_SECONDS: u64 = 146_097 * 86_400;
+    let Ok(stamp) = jiff::Timestamp::from_second((time % CYCLE_SECONDS) as i64) else {
+        return format!("{time} Unix seconds");
+    };
+    let date = jiff::tz::Offset::UTC.to_datetime(stamp);
+    let year = date.year() as u64 + 400 * (time / CYCLE_SECONDS);
+    if year > 262_142 {
+        return format!("{time} Unix seconds");
+    }
+    let sign = if year >= 10_000 { "+" } else { "" };
+    format!(
+        "{sign}{year}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        date.month(),
+        date.day(),
+        date.hour(),
+        date.minute(),
+        date.second()
+    )
 }
+
+#[test]
+fn update_timestamps_preserve_utc_and_the_unix_seconds_fallback() {
+    assert_eq!(timestamp(0), "1970-01-01 00:00:00 UTC");
+    assert_eq!(timestamp(1_709_251_199), "2024-02-29 23:59:59 UTC");
+    assert_eq!(timestamp(253_402_300_800), "+10000-01-01 00:00:00 UTC");
+    assert_eq!(timestamp(8_210_266_876_799), "+262142-12-31 23:59:59 UTC");
+    assert_eq!(timestamp(8_210_266_876_800), "8210266876800 Unix seconds");
+    assert_eq!(timestamp(u64::MAX), "18446744073709551615 Unix seconds");
+}
+
 fn comparison_text(local: &Local, c: &Comparison) -> String {
     let latest = c.latest_stable.as_deref().unwrap_or("unknown");
     let mut text = format!("{} · Latest stable: {latest}", c.status.label());
