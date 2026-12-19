@@ -34,6 +34,18 @@ fallbacks, and compares the omissions in dependencies.json and THIRD-PARTY.md.
 Retire an exception when its exact version leaves the graph or gains a verified
 notice. A new omission requires an explicit review of the corresponding release.
 
+## December 19, 2026 Verification
+
+The Windows metadata inventory includes both AccessKit generations. The published
+archives for `accesskit 0.25.2`, `accesskit_consumer 0.39.3`,
+`accesskit_windows 0.35.3` and `taffy 0.16.1` match their registry checksums.
+At each archive's recorded Git revision, the upstream license files match the
+existing supplements byte for byte. The AccessKit entries share local copies and
+record their own revision and upstream URLs. The Taffy entry follows the current
+locked version.
+
+## Updating Supplements
+
 When dependencies change, re-inspect the selected graph and upstream release
 identity before adding supplements. Do not copy a newer license onto an older
 release without recording that distinction. Packaging verifies supplement

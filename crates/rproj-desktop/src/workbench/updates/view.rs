@@ -1,13 +1,29 @@
 use super::*;
 use gpui_kit::{component::button::*, prelude::FluentBuilder};
 
-fn timestamp(time: u64) -> String {
-    i64::try_from(time)
-        .ok()
-        .and_then(|seconds| chrono::DateTime::from_timestamp(seconds, 0))
-        .map(|date| date.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-        .unwrap_or_else(|| format!("{time} Unix seconds"))
+pub(super) fn timestamp(time: u64) -> String {
+    // The Gregorian calendar repeats every 400 years. Convert within one cycle
+    // so Jiff's year limit does not truncate the previous display range.
+    const CYCLE_SECONDS: u64 = 146_097 * 86_400;
+    let Ok(stamp) = jiff::Timestamp::from_second((time % CYCLE_SECONDS) as i64) else {
+        return format!("{time} Unix seconds");
+    };
+    let date = jiff::tz::Offset::UTC.to_datetime(stamp);
+    let year = date.year() as u64 + 400 * (time / CYCLE_SECONDS);
+    if year > 262_142 {
+        return format!("{time} Unix seconds");
+    }
+    let sign = if year >= 10_000 { "+" } else { "" };
+    format!(
+        "{sign}{year}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        date.month(),
+        date.day(),
+        date.hour(),
+        date.minute(),
+        date.second()
+    )
 }
+
 fn comparison_text(local: &Local, c: &Comparison) -> String {
     let latest = c.latest_stable.as_deref().unwrap_or("unknown");
     let mut text = format!("{} · Latest stable: {latest}", c.status.label());

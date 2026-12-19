@@ -2,6 +2,18 @@ use super::{Comparison, Entry, Group, Local, Report, Session};
 use gpui_kit::{AppContext, TestAppContext, px, size};
 use std::time::Instant;
 
+#[test]
+fn update_timestamps_preserve_utc_and_the_unix_seconds_fallback() {
+    use super::view::timestamp;
+
+    assert_eq!(timestamp(0), "1970-01-01 00:00:00 UTC");
+    assert_eq!(timestamp(1_709_251_199), "2024-02-29 23:59:59 UTC");
+    assert_eq!(timestamp(253_402_300_800), "+10000-01-01 00:00:00 UTC");
+    assert_eq!(timestamp(8_210_266_876_799), "+262142-12-31 23:59:59 UTC");
+    assert_eq!(timestamp(8_210_266_876_800), "8210266876800 Unix seconds");
+    assert_eq!(timestamp(u64::MAX), "18446744073709551615 Unix seconds");
+}
+
 #[cfg(windows)]
 #[gpui_kit::test]
 fn explicit_worker_check_finishes_for_closed_project_with_watch_and_collapsed_activity(
