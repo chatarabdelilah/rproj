@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::{component::button::*, prelude::FluentBuilder};
 
-fn timestamp(time: u64) -> String {
+pub(super) fn timestamp(time: u64) -> String {
     // The Gregorian calendar repeats every 400 years. Convert within one cycle
     // so Jiff's year limit does not truncate the previous display range.
     const CYCLE_SECONDS: u64 = 146_097 * 86_400;
@@ -22,16 +22,6 @@ fn timestamp(time: u64) -> String {
         date.minute(),
         date.second()
     )
-}
-
-#[test]
-fn update_timestamps_preserve_utc_and_the_unix_seconds_fallback() {
-    assert_eq!(timestamp(0), "1970-01-01 00:00:00 UTC");
-    assert_eq!(timestamp(1_709_251_199), "2024-02-29 23:59:59 UTC");
-    assert_eq!(timestamp(253_402_300_800), "+10000-01-01 00:00:00 UTC");
-    assert_eq!(timestamp(8_210_266_876_799), "+262142-12-31 23:59:59 UTC");
-    assert_eq!(timestamp(8_210_266_876_800), "8210266876800 Unix seconds");
-    assert_eq!(timestamp(u64::MAX), "18446744073709551615 Unix seconds");
 }
 
 fn comparison_text(local: &Local, c: &Comparison) -> String {
