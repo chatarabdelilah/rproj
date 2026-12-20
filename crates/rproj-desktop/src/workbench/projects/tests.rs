@@ -128,6 +128,12 @@ fn home_opens_the_selected_orbit_and_keeps_watch_with_its_owner(cx: &mut TestApp
         );
         assert!(w.find("diagnostics").visible());
         assert!(w.find("configuration-files").visible());
+        assert!(
+            w.find("configuration-files")
+                .label()
+                .unwrap()
+                .contains("2 of 6 present")
+        );
         w.click("configuration-files", cx);
         w.click("diagnostics", cx);
         w.click("Home", cx);
@@ -149,6 +155,16 @@ fn home_opens_the_selected_orbit_and_keeps_watch_with_its_owner(cx: &mut TestApp
         assert!(this.running.is_some());
         assert!(!this.operations.expanded);
         assert_eq!(this.preferences.recent_projects[0], sandbox);
+        view.update(cx, |this, cx| {
+            this.project = Some(PathBuf::from("relative/Orbit"));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("copy-path", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            sandbox.to_str().unwrap()
+        );
     })
     .unwrap();
 }

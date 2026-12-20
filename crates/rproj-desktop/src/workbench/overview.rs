@@ -288,7 +288,10 @@ impl Workbench {
             return self.render_home(compact, cx);
         };
         // The clipboard must keep verbatim Windows semantics, including trailing dots.
-        let full = path.to_str().map(str::to_owned);
+        let full = path
+            .to_str()
+            .filter(|_| path.is_absolute())
+            .map(str::to_owned);
         let title = self.project_name().unwrap_or_default();
         let identity = div()
             .v_flex()
@@ -336,7 +339,7 @@ impl Workbench {
                             .tooltip(if full.is_some() {
                                 "Copy full path"
                             } else {
-                                "This path cannot be represented as text."
+                                "The full path is unavailable."
                             })
                             .disabled(full.is_none())
                             .on_click(move |_, _, cx| {
@@ -514,7 +517,14 @@ impl Workbench {
                 "Configuration files",
                 IconName::Files,
                 self.details.files,
-                count(files.len(), "file"),
+                format!(
+                    "{} of {} present",
+                    files
+                        .iter()
+                        .filter(|file| file.state != FileState::Missing)
+                        .count(),
+                    files.len()
+                ),
             ),
         ] {
             let is_diagnostics = id == "diagnostics";
