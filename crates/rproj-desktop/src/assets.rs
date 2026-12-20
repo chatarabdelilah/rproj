@@ -3,7 +3,23 @@ use std::borrow::Cow;
 
 gpui_kit::assets::icon_assets!(
     WorkbenchIcons,
-    [Package, Wrench, FlaskConical, Plus, FileText]
+    [
+        Package,
+        Wrench,
+        FlaskConical,
+        Plus,
+        FileText,
+        House,
+        CircleCheck,
+        CircleAlert,
+        TriangleAlert,
+        ListChecks,
+        Radio,
+        Files,
+        RefreshCw,
+        Ellipsis,
+        FolderPlus
+    ]
 );
 
 pub(crate) struct Assets;
@@ -48,6 +64,18 @@ mod tests {
             IconName::ChevronDown,
             IconName::ChevronUp,
             IconName::FileText,
+            IconName::House,
+            IconName::CircleCheck,
+            IconName::CircleAlert,
+            IconName::TriangleAlert,
+            IconName::ListChecks,
+            IconName::Radio,
+            IconName::Files,
+            IconName::RefreshCw,
+            IconName::Ellipsis,
+            IconName::FolderPlus,
+            IconName::Copy,
+            IconName::ChevronRight,
         ] {
             assert!(!Assets.load(&icon.path()).unwrap().unwrap().is_empty());
         }

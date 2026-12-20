@@ -10,7 +10,12 @@ use gpui_kit::prelude::FluentBuilder;
 use rproj_core::{PackageDependency, PresenceState, ResolutionState, operations::WatchState};
 
 impl Workbench {
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(
+        &self,
+        window: &Window,
+        section: Option<Section>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let recent = self.preferences.recent_projects.clone();
         let owner = cx.entity().downgrade();
         let has_project = self.project.is_some();
@@ -34,17 +39,7 @@ impl Workbench {
         let has_upgrade = self.upgrade.project.is_some();
         let upgrade_name = self.upgrade.name();
         let can_recheck = self.client.is_some() && !self.creation_running();
-        let project_name = self
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.name.clone())
-            .or_else(|| {
-                self.project
-                    .as_ref()
-                    .and_then(|path| path.file_name())
-                    .map(|name| name.to_string_lossy().into_owned())
-            })
-            .unwrap_or_else(|| "Open project…".into());
+        let project_name = self.project_name().unwrap_or_else(|| "Projects".into());
         let switcher = Button::new("project-switcher")
             .w_full()
             .label(project_name)
@@ -59,7 +54,7 @@ impl Workbench {
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned();
-                    let display = path.display().to_string();
+                    let display = overview::display_path(path);
                     let path = path.clone();
                     let owner = owner.clone();
                     menu = menu.item(
@@ -186,18 +181,21 @@ impl Workbench {
                     )
             });
         let appearance = self.preferences.appearance;
+        let short = window.viewport_size().height < px(680.);
         div()
             .id("workbench-sidebar")
             .min_h_0()
             .v_flex()
-            .w(theme::SIDEBAR_WIDTH)
+            .w(theme::sidebar_width(window))
             .h_full()
             .flex_none()
             .border_r_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().sidebar_border)
             .bg(cx.theme().sidebar)
-            .p(theme::PANEL_PADDING)
-            .gap(theme::GROUP_GAP)
+            .px_3()
+            .py_4()
+            .gap_3()
+            .when(short, |v| v.py_2().gap_2())
             .child(
                 div()
                     .h_flex()
@@ -215,53 +213,41 @@ impl Workbench {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap_2()
+                    .gap_1()
+                    .when(short, |v| v.gap_0())
                     .children(
                         [
+                            Section::Home,
                             Section::Overview,
                             Section::Dependencies,
                             Section::Tools,
                             Section::Checks,
                         ]
                         .into_iter()
-                        .map(|section| {
-                            Button::new(section.title())
+                        .filter(|item| has_project || *item == Section::Home)
+                        .map(|item| {
+                            Button::new(item.title())
                                 .ghost()
                                 .w_full()
-                                .label(section.title())
-                                .icon(section.icon())
-                                .selected(
-                                    self.section == section
-                                        && !self.creation.visible
-                                        && !self.composition.visible
-                                        && !self.upgrade.visible
-                                        && !self.settings.visible
-                                        && !self.project_tool.visible
-                                        && !self.setup.visible
-                                        && !self.browser.visible
-                                        && !self.source.visible
-                                        && !self.library.visible
-                                        && !self.template.visible
-                                        && !self.saved.visible
-                                        && !self.test_args.visible,
-                                )
+                                .h(px(if short { 31. } else { 36. }))
+                                .flex_none()
+                                .label(item.title())
+                                .icon(item.icon())
+                                .child(div().flex_1())
+                                .selected(section == Some(item))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.browser.leave();
-                                    this.source.visible = false;
-                                    this.library.visible = false;
-                                    this.section = section;
-                                    this.template.visible = false;
-                                    this.saved.visible = false;
-                                    this.setup.visible = false;
-                                    this.creation.visible = false;
-                                    this.composition.visible = false;
-                                    this.settings.visible = false;
-                                    this.project_tool.visible = false;
-                                    this.test_args.visible = false;
-                                    this.upgrade.visible = false;
+                                    this.navigate(item);
                                     cx.notify();
                                 }))
                         }),
+                    )
+                    .child(
+                        div()
+                            .my_2()
+                            .when(short, |v| v.my_1())
+                            .h(px(1.))
+                            .bg(cx.theme().sidebar_border)
+                            .flex_none(),
                     )
                     .child(self.setup_entry("machine-setup", cx))
                     .child(self.saved_entry(cx))
@@ -270,31 +256,47 @@ impl Workbench {
             )
             .child(
                 div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Appearance"),
-            )
-            .children(
-                [Appearance::System, Appearance::Light, Appearance::Dark]
-                    .into_iter()
-                    .map(|choice| {
-                        let label = match choice {
-                            Appearance::System => "System",
-                            Appearance::Light => "Light",
-                            Appearance::Dark => "Dark",
-                        };
-                        Button::new(label)
-                            .ghost()
-                            .label(label)
-                            .selected(appearance == choice)
-                            .disabled(self.preferences_path.is_none())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.preferences.appearance = choice;
-                                apply_appearance(choice, window, cx);
-                                this.save_preferences();
-                                cx.notify();
-                            }))
-                    }),
+                    .v_flex()
+                    .gap_1()
+                    .id("appearance")
+                    .role(Role::Group)
+                    .aria_label("Appearance")
+                    .when(!short, |v| {
+                        v.child(
+                            div()
+                                .text_sm()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Appearance"),
+                        )
+                    })
+                    .child(
+                        div().h_flex().children(
+                            [Appearance::System, Appearance::Light, Appearance::Dark]
+                                .into_iter()
+                                .map(|choice| {
+                                    let label = match choice {
+                                        Appearance::System => "System",
+                                        Appearance::Light => "Light",
+                                        Appearance::Dark => "Dark",
+                                    };
+                                    Button::new(label)
+                                        .ghost()
+                                        .small()
+                                        .flex_1()
+                                        .px_1()
+                                        .label(label)
+                                        .selected(appearance == choice)
+                                        .toggled(appearance == choice)
+                                        .disabled(self.preferences_path.is_none())
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.preferences.appearance = choice;
+                                            apply_appearance(choice, window, cx);
+                                            this.save_preferences();
+                                            cx.notify();
+                                        }))
+                                }),
+                        ),
+                    ),
             )
             .children({
                 #[cfg(windows)]
@@ -304,7 +306,7 @@ impl Workbench {
                         .v_flex()
                         .gap_2()
                         .min_h_0()
-                        .max_h(rems(15.))
+                        .max_h(px(100.))
                         .overflow_y_scroll()
                         .children(self.desktop_update_controls(cx))
                         .into_any_element(),
@@ -313,91 +315,12 @@ impl Workbench {
                 let controls = Vec::<AnyElement>::new();
                 controls
             })
-            .when_some(self.preferences_error.clone(), |view, error| {
-                view.child(div().text_xs().child(error))
-            })
-            .into_any_element()
-    }
-
-    fn render_overview(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(snapshot) = &self.snapshot else {
-            return div()
-                .v_flex()
-                .gap_3()
-                .p_6()
-                .child(div().text_xl().child(if self.inspecting {
-                    "Reading project…"
-                } else if self.error.is_some() {
-                    "Project could not be read"
-                } else {
-                    "Open your project"
-                }))
-                .child(
-                    "Choose an existing rproj or Rojo project folder. Its files stay in control.",
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .when(self.project.is_none(), |row| {
-                            row.child(self.browser_empty_entry(cx))
-                        })
-                        .child(
-                            Button::new("new-project")
-                                .label(if self.creation.draft.is_some() {
-                                    "Resume project creation"
-                                } else {
-                                    "New project…"
-                                })
-                                .disabled(
-                                    self.creation.context.is_none()
-                                        && self.creation.draft.is_none(),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show_creation(window, cx)
-                                })),
-                        ),
-                )
-                .when_some(self.creation.error.clone(), |view, error| view.child(error))
-                .when(self.creation.context.is_none(), |view| {
-                    view.child("New Project needs a matching bundled CLI with creation support.")
-                        .child(
-                            Button::new("new-project-recheck")
-                                .label("Recheck")
-                                .disabled(self.creation.loading || self.client.is_none())
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.load_creation_context(cx)),
-                                ),
-                        )
-                })
-                .into_any_element();
-        };
-        let files = [
-            &snapshot.files.rproj,
-            &snapshot.files.rojo,
-            &snapshot.files.wally,
-            &snapshot.files.wally_lock,
-            &snapshot.files.rokit,
-            &snapshot.files.check_script,
-        ];
-        div().v_flex().gap_4().p_6()
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Project configuration"))
-            .child(format!("{} declared packages · {} tool pins", snapshot.packages.len(), snapshot.tools.len()))
-            .children(files.into_iter().map(|file| div().h_flex().justify_between().gap_4()
-                .child(file.path.file_name().unwrap_or_default().to_string_lossy().into_owned())
-                .child(format!("{:?}", file.state))))
-            .child(div().text_sm().text_color(cx.theme().muted_foreground)
-                .child("Dependencies follow wally.toml and wally.lock. Saved rproj selections remain separate."))
-            .children(snapshot.diagnostics.iter().map(|diagnostic| div().v_flex().gap_1()
-                .child(format!("{:?}: {}", diagnostic.severity, diagnostic.message))
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(diagnostic.path.display().to_string()))))
             .into_any_element()
     }
 
     fn render_dependencies(&self, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = &self.snapshot else {
-            return self.render_overview(cx);
+            return self.project_placeholder(cx);
         };
         if snapshot.packages.is_empty() {
             return div()
@@ -529,7 +452,7 @@ impl Workbench {
 
     fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = &self.snapshot else {
-            return self.render_overview(cx);
+            return self.project_placeholder(cx);
         };
         div().v_flex().gap_4().p_6().child(div().text_lg().child("Project tool pins"))
             .child("Opening a project does not install or update tools. PATH detection does not execute tools.")
@@ -542,9 +465,9 @@ impl Workbench {
 
     fn render_checks(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(snapshot) = &self.snapshot else {
-            return self.render_overview(cx);
+            return self.project_placeholder(cx);
         };
-        let disabled = self.running.is_some() || self.client.is_none() || self.teardown_uncertain();
+        let disabled = self.actions_busy();
         div().v_flex().gap_4().p_6().child(div().text_lg().child("Checks and tests"))
             .child("Run the project's configured tools and inspect their output below.")
             .child(Button::new("run-checks").label("Run checks").disabled(disabled || !snapshot.actions.check.available)
@@ -673,13 +596,13 @@ impl Workbench {
             .aria_label("Activity status")
             .test_support()
             .h_flex()
-            .h(rems(3.))
+            .h(px(44.))
             .flex_none()
             .gap_2()
             .px_4()
-            .py_2()
+            .bg(cx.theme().sidebar)
             .border_t_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().sidebar_border)
             .child(
                 Button::new("activity-toggle")
                     .ghost()
@@ -688,11 +611,7 @@ impl Workbench {
                     } else {
                         IconName::ChevronUp
                     })
-                    .label(if self.operations.expanded {
-                        "Hide Activity"
-                    } else {
-                        "Show Activity"
-                    })
+                    .label("Activity")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.operations.expanded = !this.operations.expanded;
                         cx.notify();
@@ -752,11 +671,18 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn render_watch(&self, cx: &mut Context<Self>) -> AnyElement {
-        let busy = self.running.is_some() || self.client.is_none() || self.teardown_uncertain();
-        let active = self.watch.as_ref().is_some_and(|status| {
-            !matches!(status.state, WatchState::Stopped | WatchState::Failed)
-        });
+    pub(super) fn actions_busy(&self) -> bool {
+        self.running.is_some() || self.client.is_none() || self.teardown_uncertain()
+    }
+
+    fn active_watch(&self) -> bool {
+        self.watch
+            .as_ref()
+            .is_some_and(|status| !matches!(status.state, WatchState::Stopped | WatchState::Failed))
+    }
+
+    pub(super) fn watch_button(&self, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.active_watch();
         let same_project = self
             .watch
             .as_ref()
@@ -770,36 +696,121 @@ impl Workbench {
         let switchable = self.watch.as_ref().is_some_and(|status| {
             matches!(status.state, WatchState::Watching | WatchState::Preparing)
         });
-        let label = self
-            .watch
-            .as_ref()
-            .map(|status| {
-                format!(
-                    "Watch: {:?}{}",
-                    status.state,
-                    status
-                        .project
-                        .as_ref()
-                        .map(|path| format!(" — {}", path.display()))
-                        .unwrap_or_default()
+        let watching = same_project
+            && self
+                .watch
+                .as_ref()
+                .is_some_and(|s| s.state == WatchState::Watching);
+        let label = if watching {
+            "Watching"
+        } else if active && !same_project {
+            "Switch Watch…"
+        } else {
+            "Watch"
+        };
+        div().track_focus(&self.watch_focus).flex_1().min_w_0()
+            .child(Button::new("watch-start").w_full().h(height).label(label)
+                .icon(gpui_kit::assets::IconName::Radio)
+                .tooltip("Watch prepares dependencies and maintains the sourcemap. Closing this window keeps Watch running.")
+                .disabled(self.actions_busy() || !available || (active && (same_project || !switchable)))
+                .when(watching, |b| b.text_color(cx.theme().success).bg(cx.theme().success.opacity(0.12)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if active { this.confirm_watch_switch(window, cx); } else { this.start(Operation::StartWatch, cx); }
+                })))
+            .into_any_element()
+    }
+
+    fn render_watch(&self, show_start: bool, cx: &mut Context<Self>) -> AnyElement {
+        let active = self.active_watch();
+        let label = |compact| {
+            let Some(status) = &self.watch else {
+                return "Watch unavailable".to_string();
+            };
+            let mut text = if compact && status.state == WatchState::Watching {
+                "Watching".to_owned()
+            } else {
+                format!("Watch · {:?}", status.state)
+            };
+            if status.state != WatchState::Stopped
+                && let Some(path) = &status.project
+            {
+                let full = overview::display_path(path);
+                text.push_str(" · ");
+                let owner = if compact
+                    && let Some(parent) = path.parent().and_then(|p| p.file_name())
+                    && let Some(name) = path.file_name()
+                {
+                    overview::compact_path(
+                        &format!(r"{}\{}", parent.to_string_lossy(), name.to_string_lossy()),
+                        24,
+                    )
+                } else {
+                    full
+                };
+                text.push_str(&owner);
+            }
+            text
+        };
+        let full = label(false);
+        div()
+            .h_flex()
+            .gap_2()
+            .flex_1()
+            .min_w_0()
+            .px_3()
+            .child(
+                div()
+                    .id("watch-summary")
+                    .role(Role::Status)
+                    .aria_label(full.clone())
+                    .test_support()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .truncate()
+                    .text_color(
+                        if self
+                            .watch
+                            .as_ref()
+                            .is_some_and(|s| s.state == WatchState::Watching)
+                        {
+                            cx.theme().success
+                        } else {
+                            cx.theme().muted_foreground
+                        },
+                    )
+                    .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                    .child(label(true)),
+            )
+            .when(show_start, |row| {
+                row.child(
+                    div()
+                        .w(px(150.))
+                        .h_flex()
+                        .child(self.watch_button(px(32.), cx)),
                 )
             })
-            .unwrap_or_else(|| "Watch: status unavailable".into());
-        div().v_flex().gap_2().px_4().py_2().border_t_1().border_color(cx.theme().border)
-            .child(div().h_flex().gap_3().child(div().id("watch-summary").role(Role::Status).aria_label(label.clone()).test_support().flex_1().min_w_0().text_sm().truncate().tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx)).child(self.watch.as_ref().map(|status| format!("Watch: {:?}{}", status.state, status.project.as_ref().map(|path| format!(" — {}", path.file_name().unwrap_or(path.as_os_str()).to_string_lossy())).unwrap_or_default())).unwrap_or_else(|| "Watch: status unavailable".into())))
-                .child(div().track_focus(&self.watch_focus).child(Button::new("watch-start").label(if active && !same_project { "Switch Watch…" } else { "Start Watch" })
-                    .disabled(busy || !available || (active && (same_project || !switchable)))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if active { this.confirm_watch_switch(window, cx); } else { this.start(Operation::StartWatch, cx); }
-                    }))))
-                .child(Button::new("watch-stop").label("Stop").disabled(busy || !active)
-                    .on_click(cx.listener(|this, _, _, cx| this.start(Operation::StopWatch, cx))))
-                .child(Button::new("watch-logs").ghost().label("Watch output")
-                    .disabled(self.client.is_none() || self.watch_log_request.pending.is_some() || self.changing_watch())
-                    .on_click(cx.listener(|this, _, _, cx| this.request_watch_logs(cx)))))
-            .child(div().text_xs().text_color(cx.theme().muted_foreground)
-                .child("Watch prepares dependencies and maintains the sourcemap. Closing this window keeps Watch running."))
-            .when_some(self.client_error.clone(), |view, error| view.child(div().text_sm().child(error)))
+            .when(active, |row| {
+                row.child(
+                    Button::new("watch-stop")
+                        .label("Stop")
+                        .disabled(self.actions_busy())
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.start(Operation::StopWatch, cx)),
+                        ),
+                )
+            })
+            .child(
+                Button::new("watch-logs")
+                    .ghost()
+                    .label("Watch output")
+                    .disabled(
+                        self.client.is_none()
+                            || self.watch_log_request.pending.is_some()
+                            || self.changing_watch(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.request_watch_logs(cx))),
+            )
             .into_any_element()
     }
 }
@@ -855,187 +866,80 @@ impl Render for Workbench {
                 .and_then(|snapshot| snapshot.name.clone())
                 .unwrap_or_else(|| "Project workspace".into())
         };
+        let stacked = theme::stacked(window);
+        let compact = theme::compact(window);
+        let mut section = None;
         let content = if self.browser.visible {
             self.render_projects(window, cx)
         } else if self.source.visible {
-            self.render_source(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_source(stacked, cx)
         } else if self.library.visible {
             self.render_catalog(window, cx)
         } else if self.template.visible {
             self.render_template(window, cx)
         } else if self.saved.visible {
-            self.render_saved(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_saved(stacked, cx)
         } else if self.setup.visible {
-            self.render_setup(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_setup(stacked, cx)
         } else if self.project_tool.visible {
-            self.render_project_tool(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_project_tool(stacked, cx)
         } else if self.settings.visible {
-            self.render_settings(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_settings(stacked, cx)
         } else if self.upgrade.visible {
-            self.render_upgrade(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_upgrade(stacked, cx)
         } else if self.composition.visible {
-            self.render_composition(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
+            self.render_composition(stacked, cx)
         } else if self.creation.visible {
             self.render_creation(cx)
         } else if self.test_args.visible {
-            self.render_test_arguments(
-                window.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                    < px(600.),
-                cx,
-            )
-        } else if self.project.is_none() {
-            self.render_overview(cx)
+            self.render_test_arguments(stacked, cx)
         } else {
-            match self.section {
+            let current = if self.project.is_none() {
+                Section::Home
+            } else {
+                self.section
+            };
+            section = Some(current);
+            let body = match current {
+                Section::Home => self.render_home(compact, cx),
                 Section::Updates => self.render_updates(window, cx),
-                Section::Overview => self.render_overview(cx),
-                Section::Dependencies => self.render_dependencies(
-                    window.viewport_size().width
-                        - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-                        < px(600.),
-                    cx,
-                ),
+                Section::Overview => self.render_overview(compact, cx),
+                Section::Dependencies => self.render_dependencies(stacked, cx),
                 Section::Tools => self.render_tools(cx),
                 Section::Checks => self.render_checks(cx),
-            }
-        };
-        let content = if !self.browser.visible
-            && !self.source.visible
-            && !self.library.visible
-            && !self.template.visible
-            && !self.saved.visible
-            && !self.setup.visible
-            && !self.settings.visible
-            && !self.project_tool.visible
-            && !self.upgrade.visible
-            && !self.composition.visible
-            && !self.creation.visible
-            && !self.test_args.visible
-            && self.section == Section::Overview
-        {
+            };
+            let body = if matches!(
+                current,
+                Section::Dependencies | Section::Overview | Section::Home
+            ) {
+                body
+            } else {
+                div()
+                    .id("section-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(body)
+                    .into_any_element()
+            };
             div()
                 .v_flex()
                 .size_full()
                 .min_h_0()
-                .child(self.source_entry(cx))
-                .child(div().flex_1().min_h_0().child(content))
-                .into_any_element()
-        } else {
-            content
-        };
-        let content = if self.project.is_some()
-            && !self.composition.visible
-            && !self.setup.visible
-            && !self.browser.visible
-            && !self.source.visible
-            && !self.library.visible
-            && !self.template.visible
-            && !self.saved.visible
-            && !self.creation.visible
-            && !self.upgrade.visible
-            && !self.settings.visible
-            && !self.project_tool.visible
-            && !self.test_args.visible
-            && matches!(self.section, Section::Overview | Section::Dependencies)
-        {
-            div()
-                .v_flex()
-                .size_full()
-                .min_h_0()
-                .child(self.composition_entry(cx))
-                .when(self.section == Section::Dependencies, |view| {
-                    view.child(self.updates_entry(cx))
+                .when(current == Section::Dependencies, |v| {
+                    v.child(self.composition_entry(cx))
+                        .child(self.updates_entry(cx))
                 })
-                .when(self.section == Section::Overview, |view| {
-                    view.child(self.upgrade_entry(cx))
+                .when(current == Section::Tools, |v| {
+                    v.child(self.project_tool_entry(cx))
+                        .child(self.updates_entry(cx))
+                        .child(self.settings_entry(cx))
                 })
-                .child(div().flex_1().min_h_0().child(content))
-                .into_any_element()
-        } else {
-            content
-        };
-        let content = if self.project.is_some()
-            && !self.settings.visible
-            && !self.test_args.visible
-            && !self.project_tool.visible
-            && !self.setup.visible
-            && !self.browser.visible
-            && !self.source.visible
-            && !self.library.visible
-            && !self.template.visible
-            && !self.saved.visible
-            && !self.creation.visible
-            && !self.composition.visible
-            && !self.upgrade.visible
-            && self.section == Section::Tools
-        {
-            div()
-                .v_flex()
-                .size_full()
-                .min_h_0()
-                .child(self.project_tool_entry(cx))
-                .child(self.updates_entry(cx))
-                .child(self.settings_entry(cx))
-                .child(div().flex_1().min_h_0().child(content))
-                .into_any_element()
-        } else {
-            content
-        };
-        let content = if self.browser.visible
-            || self.source.visible
-            || self.library.visible
-            || self.template.visible
-            || self.saved.visible
-            || self.setup.visible
-            || self.settings.visible
-            || self.project_tool.visible
-            || self.test_args.visible
-            || self.composition.visible
-            || self.creation.visible
-            || self.upgrade.visible
-            || self.section == Section::Dependencies
-        {
-            content
-        } else {
-            div()
-                .id("section-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .child(content)
+                .child(div().flex_1().min_h_0().child(body))
                 .into_any_element()
         };
-        let sidebar = self.render_sidebar(cx);
-        let activity = self.render_activity(cx);
-        let activity_summary = self.render_activity_summary(cx);
-        let watch = self.render_watch(cx);
+        let landing = matches!(section, Some(Section::Home | Section::Overview));
+        let sidebar = self.render_sidebar(window, section, cx);
+        let watch = self.render_watch(!landing && self.project.is_some(), cx);
         let content = if self.operations.expanded {
             v_resizable("project-activity")
                 .with_state(&self.activity_panels)
@@ -1061,19 +965,13 @@ impl Render for Workbench {
                                 .v_flex()
                                 .size_full()
                                 .min_h_0()
-                                .child(activity_summary)
-                                .child(div().flex_1().min_h_0().child(activity)),
+                                .child(self.render_activity_summary(cx))
+                                .child(div().flex_1().min_h_0().child(self.render_activity(cx))),
                         ),
                 )
                 .into_any_element()
         } else {
-            div()
-                .v_flex()
-                .size_full()
-                .min_h_0()
-                .child(div().flex_1().min_h_0().child(content))
-                .child(activity_summary)
-                .into_any_element()
+            content
         };
         div()
             .track_focus(&self.focus)
@@ -1094,109 +992,120 @@ impl Render for Workbench {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .child(
-                                div()
-                                    .v_flex()
-                                    .gap_2()
-                                    .px_6()
-                                    .py_4()
-                                    .child(
-                                        div()
-                                            .h_flex()
-                                            .gap_4()
-                                            .child(
-                                                div()
-                                                    .text_xl()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .flex_1()
-                                                    .child(title),
-                                            )
-                                            .child(
-                                                Button::new("refresh")
-                                                    .ghost()
-                                                    .label("Refresh")
-                                                    .disabled(
-                                                        self.browser.visible
-                                                            || self.source.visible
-                                                            || self.library.visible
-                                                            || self.template.visible
-                                                            || self.saved.visible
-                                                            || self.setup.visible
-                                                            || self.inspecting
-                                                            || self.project.is_none()
-                                                            || self.composition.visible
-                                                            || self.upgrade.visible
-                                                            || self.settings.visible
-                                                            || self.test_args.visible
-                                                            || self.project_tool.visible,
-                                                    )
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.inspect();
-                                                        this.poll_status();
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                    .when_some(
-                                        self.project.as_ref().filter(|_| {
-                                            !self.creation.visible
-                                                && !self.composition.visible
-                                                && !self.upgrade.visible
-                                                && !self.settings.visible
-                                                && !self.test_args.visible
-                                                && !self.project_tool.visible
-                                                && !self.setup.visible
-                                                && !self.browser.visible
-                                                && !self.source.visible
-                                                && !self.library.visible
-                                                && !self.template.visible
-                                                && !self.saved.visible
-                                        }),
-                                        |view, path| {
-                                            view.child(
-                                                div()
-                                                    .id("project-path")
-                                                    .role(Role::Group)
-                                                    .aria_label(path.display().to_string())
-                                                    .test_support()
-                                                    .overflow_x_scroll()
-                                                    .whitespace_nowrap()
-                                                    .text_sm()
-                                                    .text_color(cx.theme().muted_foreground)
-                                                    .child(path.display().to_string()),
-                                            )
-                                        },
-                                    )
-                                    .when_some(
-                                        self.error.clone().filter(|_| {
-                                            !self.browser.visible
-                                                && !self.test_args.visible
-                                                && !self.project_tool.visible
-                                                && !self.source.visible
-                                                && !self.library.visible
-                                        }),
-                                        |view, error| view.child(error),
-                                    )
-                                    .when_some(
+                            .when(!landing, |v| {
+                                v.child(
+                                    div()
+                                        .v_flex()
+                                        .gap_2()
+                                        .px_6()
+                                        .py_4()
+                                        .child(
+                                            div()
+                                                .h_flex()
+                                                .gap_4()
+                                                .child(
+                                                    div()
+                                                        .text_xl()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .flex_1()
+                                                        .child(title),
+                                                )
+                                                .child(
+                                                    Button::new("refresh")
+                                                        .ghost()
+                                                        .label("Refresh")
+                                                        .disabled(
+                                                            self.browser.visible
+                                                                || self.source.visible
+                                                                || self.library.visible
+                                                                || self.template.visible
+                                                                || self.saved.visible
+                                                                || self.setup.visible
+                                                                || self.inspecting
+                                                                || self.project.is_none()
+                                                                || self.composition.visible
+                                                                || self.upgrade.visible
+                                                                || self.settings.visible
+                                                                || self.test_args.visible
+                                                                || self.project_tool.visible,
+                                                        )
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.inspect();
+                                                            this.poll_status();
+                                                            cx.notify();
+                                                        })),
+                                                ),
+                                        )
+                                        .when_some(
+                                            self.project.as_ref().filter(|_| section.is_some()),
+                                            |view, path| {
+                                                view.child(overview::path_label(
+                                                    "project-path",
+                                                    path,
+                                                    compact,
+                                                    cx,
+                                                ))
+                                            },
+                                        ),
+                                )
+                            })
+                            .children(
+                                [
+                                    ("preferences-error", self.preferences_error.as_ref()),
+                                    ("client-error", self.client_error.as_ref()),
+                                    (
+                                        "catalog-error",
                                         self.catalog_error
-                                            .clone()
+                                            .as_ref()
                                             .filter(|_| !self.browser.visible),
-                                        |view, error| {
-                                            view.child(
-                                                div()
-                                                    .id("catalog-error")
-                                                    .role(Role::Alert)
-                                                    .aria_label(error.clone())
-                                                    .child(error)
-                                                    .test_support(),
-                                            )
-                                        },
                                     ),
+                                    ("picker-error", self.picker_error.as_ref()),
+                                ]
+                                .into_iter()
+                                .filter_map(|(id, error)| {
+                                    error.map(|message| {
+                                        div()
+                                            .id(id)
+                                            .role(Role::Alert)
+                                            .aria_label(message.clone())
+                                            .test_support()
+                                            .px_6()
+                                            .max_h(px(64.))
+                                            .overflow_y_scroll()
+                                            .text_sm()
+                                            .text_color(cx.theme().danger)
+                                            .child(message.clone())
+                                    })
+                                }),
                             )
                             .child(div().flex_1().min_h_0().child(content)),
                     ),
             )
-            .child(watch)
+            .when(
+                !self.operations.expanded && compact && self.active_watch(),
+                |v| v.child(self.render_activity_summary(cx)),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .h(px(44.))
+                    .flex_none()
+                    .bg(cx.theme().sidebar)
+                    .border_t_1()
+                    .border_color(cx.theme().sidebar_border)
+                    .when(
+                        !(self.operations.expanded || compact && self.active_watch()),
+                        |row| {
+                            row.child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.render_activity_summary(cx)),
+                            )
+                        },
+                    )
+                    .child(watch),
+            )
     }
 }
 

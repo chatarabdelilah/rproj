@@ -65,6 +65,89 @@ fn pump(cx: &mut TestAppContext, view: &Entity<Workbench>, ready: impl Fn(&Workb
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+#[gpui_kit::test]
+fn home_opens_the_selected_orbit_and_keeps_watch_with_its_owner(cx: &mut TestAppContext) {
+    let (root, handle, view) = fixture(cx);
+    let live = recorded(root.path(), "Live/Orbit");
+    let sandbox = recorded(root.path(), "Sandbox/Orbit");
+    let missing = root.path().join("Missing/Orbit");
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.close_project(cx);
+            this.preferences.recent_projects = vec![live.clone(), sandbox.clone(), missing.clone()];
+            this.watch = Some(WatchStatus {
+                supported: true,
+                project: Some(live.clone()),
+                state: WatchState::Watching,
+                message: String::new(),
+            });
+            this.operations.begin(Operation::Check, live.clone());
+            this.running = Some((Operation::Check, Cancellation::default()));
+            this.operations.expanded = false;
+            cx.notify();
+        })
+    });
+    for (width, height) in [(1120., 780.), (800., 580.)] {
+        cx.simulate_window_resize(handle, size(px(width), px(height)));
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.find("new-project").visible());
+            assert!(w.find("open-project").visible());
+            let first = w.find("recent-project-0");
+            let second = w.find("recent-project-1");
+            assert!(first.visible() && second.visible());
+            assert_ne!(first.label(), second.label());
+            assert!(first.bounds().bottom() <= second.bounds().top());
+        })
+        .unwrap();
+    }
+    cx.update_window(handle, |_, w, cx| {
+        w.click("open-project", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.directories && !options.multiple && !options.files);
+        None
+    });
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("recent-project-1", cx);
+    })
+    .unwrap();
+    pump(cx, &view, |this| !this.inspecting);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).snapshot.as_ref().unwrap().root, sandbox);
+        assert!(w.find("diagnostics").visible());
+        assert!(w.find("configuration-files").visible());
+        w.click("configuration-files", cx);
+        w.click("diagnostics", cx);
+        w.click("Home", cx);
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).preferences.recent_projects[0], sandbox);
+        w.click("recent-project-2", cx);
+    })
+    .unwrap();
+    pump(cx, &view, |this| !this.inspecting);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        let this = view.read(cx);
+        assert_eq!(this.project.as_ref(), Some(&missing));
+        assert!(this.snapshot.is_none() && this.error.is_some());
+        assert!(w.find("choose-another").visible());
+        assert!(w.try_find("run-tests").is_none());
+        assert_eq!(this.watch.as_ref().unwrap().project.as_ref(), Some(&live));
+        assert_eq!(this.operations.latest.as_ref().unwrap().project, live);
+        assert!(this.running.is_some());
+        assert!(!this.operations.expanded);
+        assert_eq!(this.preferences.recent_projects[0], sandbox);
+    })
+    .unwrap();
+}
+
 fn seed(cx: &mut TestAppContext, view: &Entity<Workbench>, root: &Path, launch: &Path) {
     cx.update(|cx| {
         view.update(cx, |this, cx| {

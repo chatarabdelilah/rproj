@@ -18,6 +18,23 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, px, size};
 use std::{path::PathBuf, sync::atomic::Ordering};
 
+#[gpui_kit::test]
+fn home_can_resume_captured_source_after_project_close(cx: &mut TestAppContext) {
+    let (root, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |this, cx| {
+            audit_seed(&mut this.source, root.path());
+            this.close_project(cx);
+        });
+        window.render_frame(cx);
+        window.click("source-resume", cx);
+        window.render_frame(cx);
+        assert!(window.find("source-review").visible());
+        assert!(view.read(cx).project.is_none());
+    })
+    .unwrap();
+}
+
 fn prepared(root: &std::path::Path) -> Prepared {
     Prepared::new(rproj_core::source_copy::collect(root).unwrap(), || false).unwrap()
 }

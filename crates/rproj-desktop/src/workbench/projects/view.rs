@@ -55,8 +55,7 @@ impl Workbench {
         w: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let narrow =
-            w.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(w.rem_size()) < px(600.);
+        let narrow = theme::stacked(w);
         let b = &self.browser;
         let mut body = div()
             .id("projects-browser")

@@ -172,7 +172,16 @@ On Windows, `rproj watch start` runs that sourcemap Watch in the background afte
 
 Projects lists recognized folders directly beneath the configured projects root, plus the launch directory when it contains `rproj.toml` or `default.project.json`. It does not recurse or follow linked child directories. Malformed projects stay visible with warnings; missing or unreadable roots are reported without creating folders.
 
-Use the desktop project picker to open a project or resume a recent one. Project views provide configuration, upgrades, tests, source copying and background Watch controls. Stop Watch before changing the watched project's composition or configuration, and before Machine Setup. Use `rproj watch` for foreground Watch in a terminal.
+Run `rproj app` to open **Home**. Choose **New Project**, **Open Project** or a recent
+folder. Use `rproj app <path>` to open a project directly. Desktop starts in Dark
+when `desktop.json` is absent. Choose System to follow Windows or select Light or Dark.
+
+**Overview** shows project counts, diagnostics and configuration files. Run Check,
+Test or Watch only for projects you trust. Open **Project actions** (the three dots)
+to edit packages and capabilities, review upgrades or copy source. Returning Home
+keeps Watch with its original project. Stop Watch before changing that project's
+composition or configuration and before Machine Setup. Use `rproj watch` for
+foreground Watch in a terminal.
 
 Background states are Preparing, Watching, Stopping, Stopped, Failed, and Unresponsive. Start acknowledges Preparing; Watching requires successful recovery, initial sourcemap generation, and a spawned watcher. If the launcher prohibits process detachment, start from a normal Windows terminal. Unresponsive ownership blocks a replacement; rproj never kills a process using a cached PID. Watch logs retain two files of at most 1 MiB each under the user's local rproj data directory. Review tool output and local paths before sharing logs.
 

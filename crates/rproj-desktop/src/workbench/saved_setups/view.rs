@@ -12,7 +12,8 @@ impl Workbench {
             .ghost()
             .w_full()
             .icon(IconName::FolderOpen)
-            .label("Saved Setups…")
+            .label("Saved Setups")
+            .child(div().flex_1())
             .selected(self.saved.visible)
             .on_click(cx.listener(|this, _, w, cx| this.show_saved(w, cx)))
             .into_any_element()
@@ -132,7 +133,7 @@ impl Workbench {
                         .text_xs()
                         .max_h(rems(4.))
                         .overflow_y_scroll()
-                        .child(listing.root.display().to_string()),
+                        .child(overview::display_path(&listing.root)),
                 );
                 let entries: Vec<_> = listing
                     .entries

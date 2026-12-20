@@ -27,7 +27,7 @@ impl Default for DesktopState {
     fn default() -> Self {
         Self {
             schema_version: 1,
-            appearance: Appearance::System,
+            appearance: Appearance::Dark,
             recent_projects: Vec::new(),
         }
     }
@@ -104,19 +104,34 @@ mod tests {
         fs::write(&machine, "# machine setup stays unchanged").unwrap();
         let path = root.path().join("desktop.json");
         let mut state = DesktopState::load(&path).unwrap();
+        assert_eq!(state.appearance, Appearance::Dark);
         assert!(!path.exists());
         state.remember(root.path()).unwrap();
         state.remember(root.path()).unwrap();
-        state.appearance = Appearance::Dark;
-        state.save(&path).unwrap();
-        let loaded = DesktopState::load(&path).unwrap();
-        assert_eq!(loaded.recent_projects.len(), 1);
-        assert_eq!(loaded.appearance, Appearance::Dark);
+        for appearance in [Appearance::System, Appearance::Light, Appearance::Dark] {
+            state.appearance = appearance;
+            state.save(&path).unwrap();
+            let loaded = DesktopState::load(&path).unwrap();
+            assert_eq!(loaded.recent_projects, state.recent_projects);
+            assert_eq!(loaded.appearance, appearance);
+        }
         assert_eq!(
             fs::read_to_string(machine).unwrap(),
             "# machine setup stays unchanged"
         );
     }
+    #[test]
+    fn unreadable_and_malformed_preferences_never_fall_back_to_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(DesktopState::load(root.path()).is_err());
+        let path = root.path().join("desktop.json");
+        for contents in [b"{".as_slice(), b"\xff"] {
+            fs::write(&path, contents).unwrap();
+            assert!(DesktopState::load(&path).is_err());
+            assert_eq!(fs::read(&path).unwrap(), contents);
+        }
+    }
+
     #[test]
     fn future_preferences_are_rejected_without_writes() {
         let root = tempfile::tempdir().unwrap();

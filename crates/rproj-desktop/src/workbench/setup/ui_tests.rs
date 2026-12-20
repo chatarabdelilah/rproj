@@ -67,7 +67,7 @@ fn missing_setup_returns_to_named_creation_draft(cx: &mut TestAppContext) {
             this.accept_creation_context(this.creation.context_id, Ok(refreshed));
         });
         window.render_frame(cx);
-        window.click("Overview", cx);
+        window.click("Home", cx);
         window.render_frame(cx);
         window.click("new-project", cx);
         window.render_frame(cx);
@@ -352,7 +352,7 @@ fn setup_machine_draft_survives_project_close_without_retargeting_watch(cx: &mut
         window.render_frame(cx);
         reveal(window, cx, "setup-choice-git");
         window.click("setup-choice-git", cx);
-        window.click("Overview", cx);
+        window.click("Home", cx);
     })
     .unwrap();
     cx.update(|cx| {
