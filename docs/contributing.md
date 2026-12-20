@@ -166,6 +166,22 @@ unchanged runtime and dependency identity instead of repeating successful local
 gates. Capture summaries and failures. Release candidates also require the
 [release checklist](releasing.md#maintainer-preparation).
 
+### Intermediate Compiler Feedback
+
+For quick Windows Desktop feedback between edits, use an installed supported
+toolchain. Fetch once with network access and repeat after dependency changes
+or a cache miss...
+
+```powershell
+cargo +1.100.1 fetch --locked
+cargo +1.100.1 check --frozen -p rproj
+```
+
+Repeat only the second command while editing. It checks the default Desktop
+graph, including core, offline with the existing lockfile. A check can miss
+linker and code generation failures. Keep linked builds, tests, Clippy and
+applicable real-window checks.
+
 ## Pull Requests & CI
 
 ### Commits & PR Text
@@ -220,6 +236,31 @@ checkout is clean and each surviving local or remote branch for this task matche
 the merged PR's recorded `headRefOid`. Investigate mismatches before deletion.
 Remove only this task's worktree and branches. Never force worktree removal.
 Force-delete a local squash-merged branch only after those checks.
+
+On Windows, Git can drop a worktree registration while open CodeGraph files
+prevent directory removal. Stop querying the task index and leave the checkout.
+From the primary root, match the exact task path, branch and commit in
+`git worktree list --porcelain`. Check `git -C $task status --short --branch`
+with `$task` set to that path. Before removal, probe for open SQLite handles...
+
+```powershell
+& {
+    $ErrorActionPreference = 'Stop'
+    Get-ChildItem -LiteralPath (Join-Path $task '.codegraph') -Force -File `
+        -Filter 'codegraph.db*' | ForEach-Object {
+        [IO.File]::Open($_.FullName, 'Open', 'Read', 'None').Dispose()
+    }
+}
+```
+
+Stop on any error. For a sharing violation, let the project go idle. CodeGraph
+1.6.7 defaults to [10 minutes for explicit project paths](https://github.com/colbymchenry/codegraph/blob/v1.6.7/src/mcp/tools.ts).
+The host can change or disable this timeout.
+Recheck identity, cleanliness and locks once. Report persistent locks without
+stopping shared processes. The probe cannot prevent a new lock. After normal
+`git worktree remove`, verify both the registration and directory are gone.
+If either remains, stop and inspect before branch cleanup. Never delete an
+uncertain directory.
 
 1. Verify the primary checkout is on `main`.
 2. Fetch and fast-forward `main` to `origin/main` when safe.

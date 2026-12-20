@@ -1,0 +1,41 @@
+name: Dependency health
+
+on:
+  schedule:
+    - cron: "23 6 * * 3"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-health:
+    name: dependency-health
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.100.1'
+      - name: Install cargo-deny
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=cargo-deny-0.22.3-x86_64-unknown-linux-musl
+          curl -fsSL --retry 3 "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$archive.tar.gz" -o deny.tar.gz
+          echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  deny.tar.gz" | sha256sum --check
+          tar -xzf deny.tar.gz --strip-components=1 "$archive/cargo-deny"
+      - name: Check RustSec advisories and dependency sources
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/cargo-deny" --workspace --all-features --locked --config .github/deny.toml \
+            check --show-stats --hide-inclusion-graph -W unmaintained advisories sources \
+            2>&1 | tee "$RUNNER_TEMP/health.log"
+          awk '/^warning\[/ {print "    " $0}' "$RUNNER_TEMP/health.log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report duplicate versions
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          "$RUNNER_TEMP/cargo-deny" --workspace --all-features --locked --config .github/deny.toml \
+            check --show-stats --hide-inclusion-graph bans

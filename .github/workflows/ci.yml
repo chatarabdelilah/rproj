@@ -230,6 +230,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: desktop-windows-1.100.1
+          # Only the same PR can reuse a costly cache written to its merge ref.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Desktop tests
         run: cargo +1.100.1 test --locked --features desktop-tests --bin rproj-desktop
       - name: Desktop Clippy

@@ -167,6 +167,11 @@ the compiler against the `rproj` manifest minimum before installing both binarie
 in isolation. Full pull request and push runs also check the official Wally
 Package Types binary on Linux.
 
+Full Desktop runs try to restore compiled dependencies. Only pushes to
+`main` save new Desktop caches. A [PR cache](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)
+would benefit only that PR. Repeated pushes after dependency changes may
+rebuild dependencies until the merge.
+
 On pull requests, `pr-checks` runs even if validation fails. It requires successful
 validation and checks the results of the core, test, Wally, package and Desktop jobs.
 All five groups must succeed for full CI or be skipped for documentation. Skipped
@@ -174,9 +179,18 @@ matrices report different names, so [branch protection](contributing.md#workflow
 uses the same two checks for both routes. Release verification still requires a
 successful `package` job on the exact `main` push.
 
-The weekly schedule checks only badge freshness. Manual runs include badges
+The weekly CI schedule checks only badge freshness. Manual CI runs include badges
 and full Rust checks. Select the macOS option in **Run workflow** to include
 macOS core tests and Clippy.
+
+The separate [Dependency health workflow](../.github/workflows/dependency-health.yml)
+checks the locked workspace weekly and on demand across all targets and features.
+Its [configuration](../.github/deny.toml) includes transitive advisories.
+Vulnerabilities, unsoundness and unknown Git or registry sources fail the audit.
+Unmaintained crates appear as warnings in the log and successful run summary.
+Manual runs also report duplicate versions. Review [maintenance warnings and
+missing notices](../third-party/README.md#pending-notices) separately. The audit
+sets no license policy. Keep the [release checks](releasing.md#maintainer-preparation).
 
 Source tests cover command behavior and worker and filesystem boundaries.
 Desktop tests cover workflow state and headless interaction. Real Windows
