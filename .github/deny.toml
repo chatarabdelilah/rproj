@@ -1,0 +1,8 @@
+[advisories]
+# Include indirect dependencies even when no workspace crate uses them directly.
+unmaintained = "all"
+unsound = "all"
+
+[sources]
+unknown-git = "deny"
+unknown-registry = "deny"
