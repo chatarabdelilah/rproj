@@ -120,7 +120,7 @@ fn creation_five_steps_keyboard_retention_and_minimum_layout(cx: &mut TestAppCon
         window.click("creation-next", cx);
         window.click("creation-create", cx);
         assert!(window.try_find("ok").is_none());
-        window.click("Overview", cx);
+        window.click("Home", cx);
         assert!(window.try_find("creation-flow").is_none());
         window.click("new-project", cx);
         assert!(
@@ -451,8 +451,9 @@ fn creation_stale_preparation_loading_and_errors_do_not_remove_workbench(cx: &mu
                 .contains("rproj configure project")
         );
         assert!(window.find("project-switcher").visible());
-        assert!(window.find("watch-start").visible());
-        window.click("Overview", cx);
+        assert!(window.find("watch-summary").visible());
+        assert!(window.try_find("watch-start").is_none());
+        window.click("Home", cx);
         assert!(window.try_find("creation-flow").is_none());
     })
     .unwrap();
@@ -479,6 +480,8 @@ fn switcher_keyboard_dismissal_and_sidebar_navigation(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("project-switcher").focused(), Some(true));
+        window.press("tab", cx);
+        assert_eq!(window.find("Home").focused(), Some(true));
         window.press("tab", cx);
         assert_eq!(window.find("Overview").focused(), Some(true));
         window.press("tab", cx);
@@ -566,7 +569,7 @@ fn switcher_folder_cancel_and_close_preserve_focus_and_watch(cx: &mut TestAppCon
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("project-switcher").focused(), Some(true));
-        assert!(window.find("Overview").visible());
+        assert!(window.find("Home").visible());
     })
     .unwrap();
 }
@@ -813,9 +816,7 @@ fn activity_tracks_origin_collapse_filter_cancel_and_late_events(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn soft_themes_survive_mode_changes_and_narrow_dependencies_keep_selection(
-    cx: &mut TestAppContext,
-) {
+fn themes_survive_mode_changes_and_narrow_dependencies_keep_selection(cx: &mut TestAppContext) {
     let (_project, handle, view) = fixture(cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -834,17 +835,18 @@ fn soft_themes_survive_mode_changes_and_narrow_dependencies_keep_selection(
         window.click("dependencies:Unfamiliar", cx);
         for appearance in [Appearance::Light, Appearance::Dark, Appearance::System] {
             super::apply_appearance(appearance, window, cx);
-            assert!(Theme::global(cx).theme_name().starts_with("rproj Soft"));
+            assert!(Theme::global(cx).theme_name().starts_with("rproj "));
+            assert_eq!(Theme::global(cx).font_family.as_ref(), "Segoe UI");
         }
         Theme::change(ThemeMode::Dark, Some(window), cx);
         assert_eq!(
             Theme::global(cx).colors.background,
-            gpui_kit::rgb(0x1e1e1d).into()
+            gpui_kit::rgb(0x000000).into()
         );
         Theme::change(ThemeMode::Light, Some(window), cx);
         assert_eq!(
             Theme::global(cx).colors.background,
-            gpui_kit::rgb(0xfcfbf8).into()
+            gpui_kit::rgb(0xffffff).into()
         );
         window.click("activity-toggle", cx);
         window.render_frame(cx);

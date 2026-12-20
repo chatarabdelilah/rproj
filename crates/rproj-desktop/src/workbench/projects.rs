@@ -378,7 +378,6 @@ impl Workbench {
                 self.source.visible = false;
                 self.library.visible = false;
                 self.enter_project(path.clone());
-                self.section = Section::Overview;
                 self.inspection_fingerprint = fingerprint;
                 self.snapshot = Some(snapshot);
                 self.remember(path);

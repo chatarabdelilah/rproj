@@ -3,6 +3,15 @@ use gpui_kit::component::button::*;
 use gpui_kit::prelude::FluentBuilder;
 
 impl Workbench {
+    pub(in super::super) fn resume_source(&self, cx: &mut Context<Self>) -> Option<Button> {
+        self.source.owner.as_ref().map(|_| {
+            Button::new("source-resume")
+                .ghost()
+                .label(format!("Resume Copy Source for {}", self.source.name()))
+                .on_click(cx.listener(|this, _, window, cx| this.show_source(window, cx)))
+        })
+    }
+
     pub(in super::super) fn source_entry(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
             .h_flex()
@@ -17,14 +26,7 @@ impl Workbench {
                     .disabled(self.project.is_none())
                     .on_click(cx.listener(|this, _, window, cx| this.edit_source(window, cx))),
             )
-            .when(self.source.owner.is_some(), |v| {
-                v.child(
-                    Button::new("source-resume")
-                        .ghost()
-                        .label(format!("Resume Copy Source for {}", self.source.name()))
-                        .on_click(cx.listener(|this, _, window, cx| this.show_source(window, cx))),
-                )
-            })
+            .children(self.resume_source(cx))
             .into_any_element()
     }
 
@@ -44,7 +46,7 @@ impl Workbench {
             .size_full().overflow_y_scroll().track_scroll(&source.page_scroll)
             .child(div().v_flex().gap_3().p_6()
                 .child(div().text_lg().child(format!("Copy Source for {}", source.name())))
-                .child(div().id("source-owner").overflow_x_scroll().child(source.owner.as_ref().map(|p| p.display().to_string()).unwrap_or_default()))
+                .child(div().id("source-owner").overflow_x_scroll().child(source.owner.as_deref().map(overview::display_path).unwrap_or_default()))
                 .child("Captured snapshot · recursive src scope. Refresh explicitly collects newer content. Selecting a file only navigates the preview.")
                 .child(div().id("source-status").role(Role::Status).aria_label(source.status.clone()).test_support().child(source.status.clone()))
                 .child(div().h_flex().gap_2().flex_wrap()

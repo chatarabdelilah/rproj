@@ -31,6 +31,11 @@ impl Workbench {
     ) -> AnyElement {
         let state = &self.upgrade;
         let busy = self.running.is_some() || self.teardown_uncertain();
+        let full = state
+            .project
+            .as_deref()
+            .map(overview::display_path)
+            .unwrap_or_default();
         let captured_path = div()
             .id("upgrade-captured-path")
             .role(Role::Group)
@@ -50,13 +55,12 @@ impl Workbench {
             .whitespace_nowrap()
             .text_sm()
             .child(format!(
-                "Captured project: {}",
-                state
-                    .project
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default()
-            ));
+                "Captured project · {}",
+                overview::compact_path(&full, if stacked { 48 } else { 80 })
+            ))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(window, cx)
+            });
         let mut body = div().v_flex().gap_3().p_6()
             .child("Review generated-configuration changes. Apply updates every proposed file; safely skipped files stay unchanged. No package/tool versions are updated.");
         if state.loading {

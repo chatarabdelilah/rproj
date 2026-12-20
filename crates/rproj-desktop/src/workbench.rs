@@ -5,6 +5,7 @@ mod creation;
 mod diff_view;
 mod library;
 mod operation;
+mod overview;
 mod project_template;
 mod project_tool;
 mod projects;
@@ -159,6 +160,7 @@ pub fn worker_path() -> anyhow::Result<PathBuf> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
+    Home,
     Updates,
     Overview,
     Dependencies,
@@ -169,15 +171,17 @@ impl Section {
     fn icon(self) -> gpui_kit::assets::IconName {
         use gpui_kit::assets::IconName;
         match self {
+            Self::Home => IconName::House,
             Self::Updates => IconName::Package,
             Self::Overview => IconName::LayoutDashboard,
             Self::Dependencies => IconName::Package,
             Self::Tools => IconName::Wrench,
-            Self::Checks => IconName::FlaskConical,
+            Self::Checks => IconName::ListChecks,
         }
     }
     fn title(self) -> &'static str {
         match self {
+            Self::Home => "Home",
             Self::Updates => "Updates",
             Self::Overview => "Overview",
             Self::Dependencies => "Dependencies",
@@ -498,6 +502,7 @@ pub struct Workbench {
     focus: FocusHandle,
     watch_focus: FocusHandle,
     section: Section,
+    details: overview::Details,
     project: Option<PathBuf>,
     snapshot: Option<ProjectSnapshot>,
     selected_package: Option<String>,
@@ -510,6 +515,7 @@ pub struct Workbench {
     preferences_sender: SyncSender<DesktopState>,
     preferences_dirty: bool,
     preferences_error: Option<String>,
+    picker_error: Option<String>,
     client: Option<WorkbenchClient>,
     client_error: Option<String>,
     catalog: Vec<CatalogEntry>,
@@ -666,6 +672,7 @@ impl Workbench {
             focus,
             watch_focus: cx.focus_handle(),
             section: Section::Overview,
+            details: overview::Details::default(),
             project: None,
             snapshot: None,
             selected_package: None,
@@ -678,6 +685,7 @@ impl Workbench {
             preferences_sender,
             preferences_dirty: false,
             preferences_error: None,
+            picker_error: None,
             client: None,
             client_error: Some("Connecting to the bundled CLI…".into()),
             catalog: bundled_catalog.unwrap_or_default(),
@@ -731,7 +739,18 @@ impl Workbench {
         self.inspect();
         cx.notify();
     }
-    fn enter_project(&mut self, path: PathBuf) {
+    fn navigate(&mut self, section: Section) {
+        self.source.visible = false;
+        self.library.visible = false;
+        self.creation.visible = false;
+        self.switch_workspace(section);
+    }
+
+    // Changing the selected folder leaves independent Catalog and Copy Source
+    // sessions on screen. Explicit sidebar navigation leaves those sessions.
+    fn switch_workspace(&mut self, section: Section) {
+        self.picker_error = None;
+        self.section = section;
         self.test_args.visible = false;
         self.browser.leave();
         self.template.visible = false;
@@ -741,7 +760,12 @@ impl Workbench {
         self.project_tool.visible = false;
         self.upgrade.visible = false;
         self.composition.visible = false;
+    }
+
+    fn enter_project(&mut self, path: PathBuf) {
         self.creation.visible = false;
+        self.switch_workspace(Section::Overview);
+        self.details = overview::Details::default();
         self.pending_switch = None;
         self.watch_log_request.invalidate();
         self.generation = self.generation.wrapping_add(1);
@@ -754,18 +778,7 @@ impl Workbench {
     }
 
     fn close_project(&mut self, cx: &mut Context<Self>) {
-        if self.section == Section::Updates {
-            self.section = Section::Overview;
-        }
-        self.test_args.visible = false;
-        self.browser.leave();
-        self.template.visible = false;
-        self.saved.visible = false;
-        self.setup.visible = false;
-        self.settings.visible = false;
-        self.project_tool.visible = false;
-        self.upgrade.visible = false;
-        self.composition.visible = false;
+        self.switch_workspace(Section::Home);
         self.pending_switch = None;
         self.watch_log_request.invalidate();
         self.generation = self.generation.wrapping_add(1);
@@ -808,12 +821,25 @@ impl Workbench {
                     let fingerprint = serde_json::to_string(&snapshot)?;
                     Ok((snapshot, fingerprint))
                 })
-                .map_err(|error| format!("{error:#}"));
+                .map_err(|error| {
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    {
+                        "The folder is missing. Check its location or open another folder.".into()
+                    } else {
+                        format!("{error:#}").replace(
+                            path.to_string_lossy().as_ref(),
+                            &overview::display_path(&path),
+                        )
+                    }
+                });
             let _ = sender.send(Event::Inspected(generation, Box::new(result)));
         });
     }
 
     fn choose_project(&mut self, cx: &mut Context<Self>) {
+        self.picker_error = None;
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -829,7 +855,8 @@ impl Workbench {
             Ok(Ok(None)) => {}
             error => {
                 let _ = this.update(cx, |this, cx| {
-                    this.error = Some(format!("Could not open the folder picker: {error:?}"));
+                    this.picker_error =
+                        Some(format!("Could not open the folder picker: {error:?}"));
                     cx.notify();
                 });
             }
@@ -1255,8 +1282,8 @@ impl Workbench {
             let pending = pending.clone();
             dialog.confirm().title("Switch the active Watch?")
                 .child(div().v_flex().gap_3()
-                    .child(format!("Stop: {}", pending.from.display()))
-                    .child(format!("Then start: {}", pending.to.display()))
+                    .child(format!("Stop Watch in {}", overview::display_path(&pending.from)))
+                    .child(format!("Then start in {}", overview::display_path(&pending.to)))
                     .child("The new Watch starts only after the current Watch acknowledges Stop."))
                 .button_props(dialog::DialogButtonProps::default().ok_text("Stop and switch").cancel_text("Keep current Watch").show_cancel(true))
                 .on_ok(move |_, _, cx| {

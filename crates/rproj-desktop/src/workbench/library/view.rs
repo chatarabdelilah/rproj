@@ -12,7 +12,8 @@ impl Workbench {
         Button::new("catalog")
             .ghost()
             .w_full()
-            .label("Catalog…")
+            .label("Catalog")
+            .child(div().flex_1())
             .icon(gpui_kit::assets::IconName::BookOpen)
             .selected(self.library.visible && !self.browser.visible)
             .on_click(cx.listener(|this, _, window, cx| this.show_catalog(None, window, cx)))
@@ -24,9 +25,7 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let narrow = window.viewport_size().width
-            - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-            < px(600.);
+        let narrow = theme::stacked(window);
         let library = &self.library;
         let scope = div()
             .h_flex()

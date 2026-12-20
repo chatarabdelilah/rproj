@@ -111,9 +111,7 @@ impl Workbench {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let narrow = window.viewport_size().width
-            - theme::SIDEBAR_WIDTH.to_pixels(window.rem_size())
-            < px(600.);
+        let narrow = theme::stacked(window);
         let state = self
             .project
             .as_ref()

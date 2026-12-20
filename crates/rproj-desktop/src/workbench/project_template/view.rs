@@ -93,18 +93,13 @@ impl Workbench {
             .on_click(cx.listener(move |this, _, w, cx| this.template_action(act.clone(), w, cx)))
     }
     pub(in super::super) fn template_entry(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.template_button(
-            "project-template",
-            "Project Template…",
-            Act::Show,
-            false,
-            cx,
-        )
-        .w_full()
-        .ghost()
-        .icon(IconName::FolderOpen)
-        .selected(self.template.visible)
-        .into_any_element()
+        self.template_button("project-template", "Project Template", Act::Show, false, cx)
+            .w_full()
+            .ghost()
+            .icon(IconName::FolderOpen)
+            .child(div().flex_1())
+            .selected(self.template.visible)
+            .into_any_element()
     }
     pub(super) fn template_action(&mut self, action: Act, w: &mut Window, cx: &mut Context<Self>) {
         if self.template_field_blocks(&action) {
@@ -287,8 +282,7 @@ impl Workbench {
                 .json
                 .update(cx, |input, cx| input.set_value(d.raw.clone(), w, cx));
         }
-        let narrow =
-            w.viewport_size().width - theme::SIDEBAR_WIDTH.to_pixels(w.rem_size()) < px(600.);
+        let narrow = theme::stacked(w);
         let busy = self.running.is_some() || self.teardown_uncertain();
         let mut body = div()
             .id("template-flow")
@@ -327,7 +321,7 @@ impl Workbench {
                     } else {
                         "Built-in template"
                     },
-                    d.loaded.source.path.display()
+                    overview::display_path(&d.loaded.source.path)
                 )
             })
             .unwrap_or_else(|| "Machine-wide template for future projects".into());
@@ -340,7 +334,14 @@ impl Workbench {
                     .test_support()
                     .overflow_x_scroll()
                     .whitespace_nowrap()
-                    .child(identity),
+                    .child(overview::compact_path(
+                        &identity,
+                        if narrow { 60 } else { 90 },
+                    ))
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(identity.clone())
+                            .build(window, cx)
+                    }),
             )
             .child("Changes apply to future projects.")
             .child(

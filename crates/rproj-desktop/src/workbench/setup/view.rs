@@ -15,7 +15,8 @@ impl Workbench {
         let button = Button::new(id)
             .ghost()
             .icon(IconName::Wrench)
-            .label("Machine Setup…")
+            .label("Machine Setup")
+            .child(div().flex_1())
             .selected(self.setup.visible)
             .disabled(!matches!(self.setup.support, Some(Ok(()))) && self.setup.context.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.show_setup(window, cx)));
