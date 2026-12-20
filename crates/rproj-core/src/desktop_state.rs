@@ -112,6 +112,7 @@ mod tests {
             state.appearance = appearance;
             state.save(&path).unwrap();
             let loaded = DesktopState::load(&path).unwrap();
+            assert_eq!(loaded.recent_projects.len(), 1);
             assert_eq!(loaded.recent_projects, state.recent_projects);
             assert_eq!(loaded.appearance, appearance);
         }

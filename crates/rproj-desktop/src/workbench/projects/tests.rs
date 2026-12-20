@@ -121,6 +121,11 @@ fn home_opens_the_selected_orbit_and_keeps_watch_with_its_owner(cx: &mut TestApp
     cx.update_window(handle, |_, w, cx| {
         w.render_frame(cx);
         assert_eq!(view.read(cx).snapshot.as_ref().unwrap().root, sandbox);
+        w.click("copy-path", cx);
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            sandbox.to_str().unwrap()
+        );
         assert!(w.find("diagnostics").visible());
         assert!(w.find("configuration-files").visible());
         w.click("configuration-files", cx);

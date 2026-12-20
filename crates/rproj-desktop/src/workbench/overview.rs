@@ -287,7 +287,8 @@ impl Workbench {
         let Some(path) = self.project.as_deref() else {
             return self.render_home(compact, cx);
         };
-        let full = display_path(path);
+        // The clipboard must keep verbatim Windows semantics, including trailing dots.
+        let full = path.to_str().map(str::to_owned);
         let title = self.project_name().unwrap_or_default();
         let identity = div()
             .v_flex()
@@ -332,9 +333,16 @@ impl Workbench {
                         Button::new("copy-path")
                             .ghost()
                             .icon(IconName::Copy)
-                            .tooltip("Copy full path")
+                            .tooltip(if full.is_some() {
+                                "Copy full path"
+                            } else {
+                                "This path cannot be represented as text."
+                            })
+                            .disabled(full.is_none())
                             .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(full.clone()))
+                                if let Some(full) = &full {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(full.clone()));
+                                }
                             }),
                     ),
             );
