@@ -30,7 +30,8 @@ jobs:
       - name: Check RustSec advisories and dependency sources
         shell: bash
         run: |
-          "$RUNNER_TEMP/cargo-deny" --workspace --all-features --locked --config .github/deny.toml \
+          # The toolchain forces color, which hides the warning prefix from awk.
+          "$RUNNER_TEMP/cargo-deny" --color never --workspace --all-features --locked --config .github/deny.toml \
             check --show-stats --hide-inclusion-graph -W unmaintained advisories sources \
             2>&1 | tee "$RUNNER_TEMP/health.log"
           awk '/^warning\[/ {print "    " $0}' "$RUNNER_TEMP/health.log" >> "$GITHUB_STEP_SUMMARY"
