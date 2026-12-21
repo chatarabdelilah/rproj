@@ -469,17 +469,23 @@ impl Workbench {
                 .child(header(compact, ["Tool", "Project pin", "On PATH"], cx));
         let mut rows = Vec::new();
         for entry in tool_catalog::ROKIT_TOOLS {
-            let Ok(Some((_, alias))) = rokit_target(entry.key) else {
+            let Ok(Some((source, alias))) = rokit_target(entry.key) else {
                 continue;
             };
-            let pin = snapshot.tools.iter().find(|pin| pin.alias == alias);
+            let pin = snapshot.tools.iter().find(|pin| {
+                pin.alias == alias
+                    && pin
+                        .source
+                        .split_once('@')
+                        .is_some_and(|(repo, _)| repo.trim().eq_ignore_ascii_case(source))
+            });
             rows.push((alias, Some(entry.key), pin));
         }
         let supported = rows.len();
         for pin in &snapshot.tools {
             if !rows[..supported]
                 .iter()
-                .any(|(alias, _, _)| alias == &pin.alias)
+                .any(|(alias, _, matched)| matched.is_some() && alias == &pin.alias)
             {
                 rows.push((pin.alias.as_str(), None, Some(pin)));
             }
@@ -490,7 +496,10 @@ impl Workbench {
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("pin:{alias}"));
             let open = self.workspace.tool.as_ref() == Some(&key);
-            let path = match pin {
+            // PATH resolves the executable alias, regardless of which repository owns it.
+            let alias_pin = pin.or_else(|| snapshot.tools.iter().find(|p| p.alias == alias));
+            let conflict = pin.is_none() && alias_pin.is_some();
+            let path = match alias_pin {
                 Some(pin) => pin.executable.as_ref(),
                 None => self
                     .workspace
@@ -501,6 +510,7 @@ impl Workbench {
             };
             let version = match pin {
                 Some(pin) => pin.version_requirement.as_deref().unwrap_or("Invalid pin"),
+                None if conflict => "Alias in use",
                 None if matches!(
                     snapshot.files.rokit.state,
                     FileState::Invalid | FileState::Unreadable
@@ -511,7 +521,12 @@ impl Workbench {
                 None => "No pin",
             };
             let found = if path.is_some() { "Found" } else { "Missing" };
+            let custom;
             let name = match alias {
+                _ if target.is_none() => {
+                    custom = format!("{alias} · Custom");
+                    custom.as_str()
+                }
                 "stylua" => "StyLua",
                 "selene" => "Selene",
                 "asphalt" => "Asphalt",
@@ -556,6 +571,11 @@ impl Workbench {
                         detail.child(pair("On PATH", format!("Could not find \"{alias}\"."), cx));
                 }
                 if let Some(key) = target {
+                    if conflict {
+                        detail = detail.child(div().text_color(cx.theme().warning).child(format!(
+                            "A different pin uses \"{alias}\". PATH only checks the name. Setup preserves the existing pin."
+                        )));
+                    }
                     detail = detail.child(self.tool_actions(key, alias, compact, cx));
                 }
                 group = group.child(detail);
@@ -703,10 +723,15 @@ impl Workbench {
             let summary = if !running && !action.available {
                 "Blocked".into()
             } else if let Some(run) = result {
-                match &run.status {
-                    RunStatus::Failed(_) => "Failed".into(),
-                    RunStatus::StudioGuidance => "No tests ran".into(),
-                    status => status.label().to_owned(),
+                let status = match &run.status {
+                    RunStatus::Failed(_) => "Failed",
+                    RunStatus::StudioGuidance => "No tests ran",
+                    status => status.label(),
+                };
+                if run.operation == Operation::CustomTest {
+                    format!("Custom · {status}")
+                } else {
+                    status.to_owned()
                 }
             } else if test {
                 runner.into()

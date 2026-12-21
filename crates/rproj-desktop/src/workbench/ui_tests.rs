@@ -629,6 +629,62 @@ fn large_dependency_rows_keep_realm_status_and_catalog_identity(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn custom_pin_does_not_inherit_actions_from_the_catalog_alias(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Tools;
+            let snapshot = this.snapshot.as_mut().unwrap();
+            snapshot.tools.push(rproj_core::ToolPin {
+                alias: "stylua".into(),
+                source: "example/formatter@1.2.3".into(),
+                version_requirement: Some("1.2.3".into()),
+                executable: Some(snapshot.root.join("stylua")),
+            });
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(
+            w.find("tool-pin:stylua").label(),
+            Some("stylua · Custom · 1.2.3 · Found on PATH")
+        );
+        assert_eq!(
+            w.find("tool-stylua").label(),
+            Some("StyLua · Alias in use · Found on PATH")
+        );
+        w.click("tool-pin:stylua", cx);
+        w.render_frame(cx);
+        assert!(w.try_find("tool-setup").is_none());
+        assert!(w.try_find("tool-settings").is_none());
+        assert!(w.try_find("tool-docs").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn collapsed_test_result_identifies_custom_arguments(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Checks;
+            let snapshot = this.snapshot.as_mut().unwrap();
+            snapshot.actions.test.available = true;
+            let id = this
+                .operations
+                .begin(Operation::CustomTest, snapshot.root.clone());
+            this.operations.finish(id, &Ok(OperationOutcome::Succeeded));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(
+            w.find("test-details").label(),
+            Some("Test · Custom · Succeeded")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn current_blocker_takes_precedence_over_last_success(cx: &mut TestAppContext) {
     let (_project, handle, view) = fixture(cx);
     cx.update_window(handle, |_, window, cx| {
