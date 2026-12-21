@@ -518,6 +518,8 @@ fn saved_management_has_no_cancel_and_activity_remains_searchable(cx: &mut TestA
         w.render_frame(cx);
         assert!(w.try_find("cancel-operation").is_none());
         assert!(!view.read(cx).running.as_ref().unwrap().0.cancellable());
+        assert!(w.try_find("output-filter").is_none());
+        w.click("activity-toggle", cx);
         w.click("output-filter", cx);
         w.input("not present", cx);
         w.render_frame(cx);

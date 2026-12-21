@@ -18,7 +18,8 @@ gpui_kit::assets::icon_assets!(
         Files,
         RefreshCw,
         Ellipsis,
-        FolderPlus
+        FolderPlus,
+        X
     ]
 );
 
@@ -74,6 +75,7 @@ mod tests {
             IconName::RefreshCw,
             IconName::Ellipsis,
             IconName::FolderPlus,
+            IconName::X,
             IconName::Copy,
             IconName::ChevronRight,
         ] {

@@ -7,7 +7,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder;
-use rproj_core::{PackageDependency, PresenceState, ResolutionState, operations::WatchState};
+use rproj_core::operations::WatchState;
 
 impl Workbench {
     fn render_sidebar(
@@ -318,183 +318,26 @@ impl Workbench {
             .into_any_element()
     }
 
-    fn render_dependencies(&self, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
-        let Some(snapshot) = &self.snapshot else {
-            return self.project_placeholder(cx);
-        };
-        if snapshot.packages.is_empty() {
-            return div()
-                .p_6()
-                .child(
-                    "No declared Wally dependencies. Check Overview for configuration diagnostics.",
-                )
-                .into_any_element();
-        }
-        let selected = self.selected_package.as_ref().and_then(|key| {
-            snapshot
-                .packages
-                .iter()
-                .find(|package| package_key(package) == *key)
-        });
-        let list = uniform_list(
-            "dependencies",
-            snapshot.packages.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range
-                    .filter_map(|ix| {
-                        this.snapshot
-                            .as_ref()
-                            .and_then(|snapshot| snapshot.packages.get(ix))
-                    })
-                    .map(|package| {
-                        let key = package_key(package);
-                        let selected = this.selected_package.as_deref() == Some(&key);
-                        Button::new(SharedString::from(key.clone()))
-                            .ghost()
-                            .w_full()
-                            .h(rems(2.5))
-                            .label(format!("{}  ·  {}", package.alias, package.realm.section()))
-                            .selected(selected)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.selected_package = Some(key.clone());
-                                cx.notify();
-                            }))
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .h_full()
-        .flex_1();
-        let detail = selected
-            .map(|package| self.package_detail(package, cx))
-            .unwrap_or_else(|| {
-                div()
-                    .p_6()
-                    .child(
-                        "Select a package to inspect its requirement, resolved version, and files.",
-                    )
-                    .into_any_element()
-            });
-        div()
-            .h_flex()
-            .when(stacked, |view| view.flex_col())
-            .items_stretch()
-            .size_full()
-            .min_h_0()
-            .child(
-                div()
-                    .id("package-list")
-                    .role(Role::Group)
-                    .aria_label("Dependencies")
-                    .test_support()
-                    .when(!stacked, |view| view.w(rems(16.)).h_full().border_r_1())
-                    .when(stacked, |view| {
-                        view.w_full().h(rems(7.)).flex_none().border_b_1()
-                    })
-                    .min_h_0()
-                    .border_color(cx.theme().border)
-                    .child(list),
-            )
-            .child(
-                div()
-                    .id("package-detail")
-                    .role(Role::Group)
-                    .aria_label("Dependency details")
-                    .test_support()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(detail),
-            )
-            .into_any_element()
-    }
-
-    fn package_detail(&self, package: &PackageDependency, cx: &mut Context<Self>) -> AnyElement {
-        let resolved = package
-            .resolved
-            .as_ref()
-            .map(|resolved| resolved.version.clone())
-            .unwrap_or_else(|| "Not known".into());
-        let presence = match package.presence.state {
-            PresenceState::Present => "Alias module and package index present",
-            PresenceState::Missing => "Alias module or package index missing",
-            PresenceState::Unknown => "Package file state unknown",
-        };
-        let resolution = match package.resolution {
-            ResolutionState::Resolved => "Resolved",
-            ResolutionState::Unlocked => "Not locked",
-            ResolutionState::Stale => "Lockfile needs attention",
-            ResolutionState::Unknown => "Resolution unknown",
-        };
-        let catalog = self
-            .catalog
-            .iter()
-            .find(|entry| package.package.as_deref() == Some(&entry.package));
-        div().v_flex().gap_4().p_6()
-            .child(div().text_xl().font_weight(FontWeight::SEMIBOLD).child(package.alias.clone()))
-            .child(format!("Declared: {}", package.declaration))
-            .child(format!("Resolved: {resolved} · {resolution}"))
-            .child(presence)
-            .when_some(catalog, |view, entry| {
-                let id = self.catalog_package(package).expect("recognized canonical package");
-                view.child(Button::new("view-in-catalog").label("View in Catalog")
-                    .on_click(cx.listener(move |this, _, window, cx| this.show_catalog(Some(id.clone()), window, cx))))
-                    .child(entry.description.clone()).child(entry.when_useful.clone())
-                    .child(entry.context.clone()).child(entry.caveats.clone())
-                    .child(gpui_kit::base::Link::new("package-documentation").href(entry.docs_url.clone()).text_color(cx.theme().link).child("Documentation ↗"))
-                    .child(div().text_sm().child("Example uses the catalog's default alias; adapt it to your project's alias."))
-                    .child(div().font_family("Consolas").text_sm().child(entry.example.clone()))
-            }).when(catalog.is_none(), |view| view.child(div().text_sm().text_color(cx.theme().muted_foreground)
-                .child("This package has no rproj catalog entry. Its manifest declaration remains available above.")))
-            .into_any_element()
-    }
-
-    fn render_tools(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(snapshot) = &self.snapshot else {
-            return self.project_placeholder(cx);
-        };
-        div().v_flex().gap_4().p_6().child(div().text_lg().child("Project tool pins"))
-            .child("Opening a project does not install or update tools. PATH detection does not execute tools.")
-            .children(snapshot.tools.iter().map(|tool| div().v_flex().gap_1()
-                .child(format!("{} · {}", tool.alias, tool.source))
-                .child(div().text_sm().text_color(cx.theme().muted_foreground).child(tool.executable.as_ref()
-                    .map(|path| format!("Found on PATH: {}", path.display())).unwrap_or_else(|| "Not found on PATH".into())))))
-            .into_any_element()
-    }
-
-    fn render_checks(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(snapshot) = &self.snapshot else {
-            return self.project_placeholder(cx);
-        };
-        let disabled = self.actions_busy();
-        div().v_flex().gap_4().p_6().child(div().text_lg().child("Checks and tests"))
-            .child("Run the project's configured tools and inspect their output below.")
-            .child(Button::new("run-checks").label("Run checks").disabled(disabled || !snapshot.actions.check.available)
-                .on_click(cx.listener(|this, _, _, cx| this.start(Operation::Check, cx))))
-            .when_some(snapshot.actions.check.reason.clone(), |view, reason| view.child(reason))
-            .child(Button::new("run-tests").label("Run tests").disabled(disabled || !snapshot.actions.test.available)
-                .on_click(cx.listener(|this, _, _, cx| this.start(Operation::Test, cx))))
-            .when_some(snapshot.actions.test.reason.clone(), |view, reason| view.child(reason))
-            .when(snapshot.actions.test.available, |v| v.child(self.test_arguments_entry(cx)))
-            .child("Checks execute scripts and tools configured by this project. Run them only for projects you trust.")
-            .into_any_element()
-    }
-
-    fn render_activity(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_activity(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let query = self.filter.read(cx).value().to_lowercase();
-        let visible: Arc<Vec<_>> = Arc::new(
-            self.activity
-                .displayed()
-                .filter(|line| query.is_empty() || line.to_lowercase().contains(&query))
-                .collect(),
-        );
+        let large = self.activity_height >= px(290.);
+        let visible = Arc::new(self.activity.visible_rows(&query));
+        if let Some(run) = &self.operations.latest
+            && matches!(run.status, RunStatus::Failed(_))
+            && self.displayed_failure != Some(run.id)
+            && !visible.is_empty()
+            && query.is_empty()
+        {
+            self.activity_scroll
+                .scroll_to_item(visible.len() - 1, ScrollStrategy::Bottom);
+            self.displayed_failure = Some(run.id);
+        }
         let empty = visible.is_empty();
         let copy_lines = Arc::clone(&visible);
         let widest = visible
             .iter()
             .enumerate()
-            .max_by_key(|(_, line)| line.len())
+            .max_by_key(|(_, line)| line.1.len())
             .map(|(ix, _)| ix);
         let list = uniform_list("activity-lines", visible.len(), move |range, _, _| {
             range
@@ -503,11 +346,12 @@ impl Workbench {
                         .h(rems(1.5))
                         .whitespace_nowrap()
                         .text_sm()
-                        .child(visible[ix].clone())
+                        .child(visible[ix].1.clone())
                 })
                 .collect::<Vec<_>>()
         })
         .with_width_from_item(widest)
+        .track_scroll(&self.activity_scroll)
         .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
         .size_full();
         div()
@@ -523,8 +367,8 @@ impl Workbench {
                     .h_flex()
                     .h(rems(3.))
                     .flex_none()
-                    .gap_3()
-                    .px_4()
+                    .gap_2()
+                    .px_3()
                     .py_2()
                     .border_b_1()
                     .border_color(cx.theme().border)
@@ -533,7 +377,8 @@ impl Workbench {
                         Input::new(&self.filter)
                             .id("output-filter")
                             .aria_label("Search output")
-                            .w(rems(18.)),
+                            .flex_1()
+                            .min_w_0(),
                     )
                     .child(
                         Button::new("copy-output")
@@ -542,20 +387,66 @@ impl Workbench {
                             .disabled(empty)
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
-                                    copy_lines.join("\n"),
+                                    copy_lines
+                                        .iter()
+                                        .map(|row| row.0.as_str())
+                                        .collect::<Vec<_>>()
+                                        .join("\n"),
                                 ));
                             }),
                     )
                     .child(Button::new("clear-output").ghost().label("Clear").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.activity = Activity::default();
+                        cx.listener(|this, _, window, cx| {
+                            let origin = this.activity.origin.clone();
+                            this.activity = Activity {
+                                origin,
+                                ..Default::default()
+                            };
+                            this.filter
+                                .update(cx, |field, cx| field.set_value("", window, cx));
                             cx.notify();
                         }),
                     ))
-                    .when(self.activity.omitted > 0, |view| {
-                        view.child(format!("{} earlier lines omitted", self.activity.omitted))
-                    }),
+                    .child(
+                        Button::new("activity-size")
+                            .ghost()
+                            .label(if large { "Smaller" } else { "Larger" })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                let height = match (large, theme::compact(w)) {
+                                    (true, true) => 200.,
+                                    (true, false) => 244.,
+                                    (false, true) => 336.,
+                                    (false, false) => 424.,
+                                };
+                                this.activity_panels.update(cx, |state, cx| {
+                                    state.resize_panel(1, px(height), w, cx)
+                                });
+                                if let Some(size) = this.activity_panels.read(cx).sizes().get(1) {
+                                    this.activity_height = *size;
+                                }
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("activity-close")
+                            .ghost()
+                            .icon(gpui_kit::assets::IconName::X)
+                            .accessibility_label("Collapse Activity")
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.operations.expanded = false;
+                                this.focus.focus(w, cx);
+                                cx.notify();
+                            })),
+                    ),
             )
+            .when(self.activity.omitted > 0, |view| {
+                view.child(
+                    div()
+                        .px_4()
+                        .text_sm()
+                        .child(format!("{} earlier lines omitted", self.activity.omitted)),
+                )
+            })
             .child(
                 div()
                     .id("activity-output")
@@ -819,6 +710,7 @@ impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.upgrade_list_width != window.viewport_size().width {
             self.upgrade_list_width = window.viewport_size().width;
+            self.reset_package_list(self.package_list.item_count());
             let source_offset = self.source.rows.logical_scroll_top();
             self.source.rows.reset(self.source.row_count());
             self.source.rows.scroll_to(source_offset);
@@ -881,9 +773,9 @@ impl Render for Workbench {
             self.render_saved(stacked, cx)
         } else if self.setup.visible {
             self.render_setup(stacked, cx)
-        } else if self.project_tool.visible {
+        } else if self.project_tool.visible && !self.inline_setup() {
             self.render_project_tool(stacked, cx)
-        } else if self.settings.visible {
+        } else if self.settings.visible && !self.inline_settings() {
             self.render_settings(stacked, cx)
         } else if self.upgrade.visible {
             self.render_upgrade(stacked, cx)
@@ -891,7 +783,7 @@ impl Render for Workbench {
             self.render_composition(stacked, cx)
         } else if self.creation.visible {
             self.render_creation(cx)
-        } else if self.test_args.visible {
+        } else if self.test_args.visible && !self.inline_arguments() {
             self.render_test_arguments(stacked, cx)
         } else {
             let current = if self.project.is_none() {
@@ -904,42 +796,27 @@ impl Render for Workbench {
                 Section::Home => self.render_home(compact, cx),
                 Section::Updates => self.render_updates(window, cx),
                 Section::Overview => self.render_overview(compact, cx),
-                Section::Dependencies => self.render_dependencies(stacked, cx),
-                Section::Tools => self.render_tools(cx),
-                Section::Checks => self.render_checks(cx),
+                Section::Dependencies | Section::Tools | Section::Checks => {
+                    self.render_workspace(compact, cx)
+                }
             };
-            let body = if matches!(
-                current,
-                Section::Dependencies | Section::Overview | Section::Home
-            ) {
-                body
-            } else {
+            if current == Section::Updates {
                 div()
                     .id("section-scroll")
                     .size_full()
                     .overflow_y_scroll()
                     .child(body)
                     .into_any_element()
-            };
-            div()
-                .v_flex()
-                .size_full()
-                .min_h_0()
-                .when(current == Section::Dependencies, |v| {
-                    v.child(self.composition_entry(cx))
-                        .child(self.updates_entry(cx))
-                })
-                .when(current == Section::Tools, |v| {
-                    v.child(self.project_tool_entry(cx))
-                        .child(self.updates_entry(cx))
-                        .child(self.settings_entry(cx))
-                })
-                .child(div().flex_1().min_h_0().child(body))
-                .into_any_element()
+            } else {
+                body
+            }
         };
-        let landing = matches!(section, Some(Section::Home | Section::Overview));
+        let landing = section.is_some_and(|s| s != Section::Updates);
         let sidebar = self.render_sidebar(window, section, cx);
-        let watch = self.render_watch(!landing && self.project.is_some(), cx);
+        let watch = self.render_watch(
+            !matches!(section, Some(Section::Home | Section::Overview)) && self.project.is_some(),
+            cx,
+        );
         let content = if self.operations.expanded {
             v_resizable("project-activity")
                 .with_state(&self.activity_panels)
@@ -960,14 +837,7 @@ impl Render for Workbench {
                     resizable_panel()
                         .size(self.activity_height)
                         .size_range(px(144.)..px(1000.))
-                        .child(
-                            div()
-                                .v_flex()
-                                .size_full()
-                                .min_h_0()
-                                .child(self.render_activity_summary(cx))
-                                .child(div().flex_1().min_h_0().child(self.render_activity(cx))),
-                        ),
+                        .child(self.render_activity(cx)),
                 )
                 .into_any_element()
         } else {
@@ -1082,7 +952,7 @@ impl Render for Workbench {
                     ),
             )
             .when(
-                !self.operations.expanded && compact && self.active_watch(),
+                compact && (self.active_watch() || self.operations.latest.is_some()),
                 |v| v.child(self.render_activity_summary(cx)),
             )
             .child(
@@ -1094,7 +964,7 @@ impl Render for Workbench {
                     .border_t_1()
                     .border_color(cx.theme().sidebar_border)
                     .when(
-                        !(self.operations.expanded || compact && self.active_watch()),
+                        !(compact && (self.active_watch() || self.operations.latest.is_some())),
                         |row| {
                             row.child(
                                 div()
@@ -1107,8 +977,4 @@ impl Render for Workbench {
                     .child(watch),
             )
     }
-}
-
-fn package_key(package: &PackageDependency) -> String {
-    format!("{}:{}", package.realm.section(), package.alias)
 }

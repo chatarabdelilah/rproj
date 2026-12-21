@@ -135,11 +135,11 @@ pub(super) fn path_label(
         .child(shown)
 }
 
-fn count(value: usize, noun: &str) -> String {
+pub(super) fn count(value: usize, noun: &str) -> String {
     format!("{value} {noun}{}", if value == 1 { "" } else { "s" })
 }
 
-fn heading(title: String, compact: bool) -> Div {
+pub(super) fn heading(title: String, compact: bool) -> Div {
     div()
         .flex_1()
         .min_w_0()
@@ -149,7 +149,7 @@ fn heading(title: String, compact: bool) -> Div {
         .child(title)
 }
 
-fn page(id: &'static str, compact: bool) -> Stateful<Div> {
+pub(super) fn page(id: &'static str, compact: bool) -> Stateful<Div> {
     div()
         .id(id)
         .size_full()

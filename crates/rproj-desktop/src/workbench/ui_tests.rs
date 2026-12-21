@@ -489,8 +489,8 @@ fn switcher_keyboard_dismissal_and_sidebar_navigation(cx: &mut TestAppContext) {
         window.click("dependencies:Signal", cx);
         window.render_frame(cx);
         assert!(
-            window.find("package-detail").bounds().left()
-                >= window.find("package-list").bounds().right()
+            window.find("package-detail").bounds().top()
+                >= window.find("dependencies:Signal").bounds().bottom()
         );
         assert!(
             window.find("dependencies:Signal").bounds().left()
@@ -575,6 +575,60 @@ fn switcher_folder_cancel_and_close_preserve_focus_and_watch(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn large_dependency_rows_keep_realm_status_and_catalog_identity(cx: &mut TestAppContext) {
+    use rproj_core::{PresenceState, Realm, ResolutionState, ResolvedPackage};
+    let (_project, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            let packages = &mut this.snapshot.as_mut().unwrap().packages;
+            let mut item = packages[0].clone();
+            item.alias = "Promise".into();
+            item.package = Some("evaera/promise".into());
+            item.declaration = "evaera/promise@^4.0.0".into();
+            item.version_requirement = Some("^4.0.0".into());
+            item.resolved = Some(ResolvedPackage {
+                package: item.package.clone().unwrap(),
+                version: "4.0.0".into(),
+                source: "registry".into(),
+            });
+            item.resolution = ResolutionState::Resolved;
+            item.presence.state = PresenceState::Missing;
+            packages[0] = item.clone();
+            item.realm = Realm::Dev;
+            item.resolution = ResolutionState::Stale;
+            packages.insert(1, item.clone());
+            for i in 0..200 {
+                item.alias = format!("Alias{i}");
+                packages.push(item.clone());
+            }
+            this.section = Section::Dependencies;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("dev-dependencies:Alias199").is_none());
+        assert_eq!(
+            w.find("dependencies:Promise").label(),
+            Some("Promise · 4.0.0 · Files missing")
+        );
+        assert_eq!(
+            w.find("dev-dependencies:Promise").label(),
+            Some("Promise · Dev · Unknown · Stale lock")
+        );
+        w.click("dependencies:Promise", cx);
+        w.render_frame(cx);
+        assert!(w.find("view-in-catalog").visible());
+        w.click("dependencies:Promise", cx);
+        w.render_frame(cx);
+        assert!(w.try_find("package-detail").is_none());
+        w.click("dependencies:Unfamiliar", cx);
+        w.render_frame(cx);
+        assert!(w.find("package-detail").visible());
+        assert!(w.try_find("view-in-catalog").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn copy_activity_output_uses_the_current_search(cx: &mut TestAppContext) {
     let (_project, handle, view) = fixture(cx);
     cx.update(|cx| {
@@ -644,7 +698,7 @@ fn minimum_activity_height_contains_long_failure_and_watch_text(cx: &mut TestApp
         let summary = window.find("activity-summary-row").bounds();
         let toolbar = window.find("activity-toolbar").bounds();
         let output = window.find("activity-output").bounds();
-        assert!(summary.bottom() <= toolbar.top());
+        assert!(output.bottom() <= summary.top());
         assert!(toolbar.bottom() <= output.top());
         assert!(
             output.size.height >= px(24.),
@@ -687,11 +741,11 @@ fn activity_resize_height_survives_collapse_reopen(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.render_frame(cx);
-        let summary = window.find("activity-summary-row").bounds();
-        let initial = window.find("activity-output").bounds().bottom() - summary.top();
+        let toolbar = window.find("activity-toolbar").bounds();
+        let initial = window.find("activity-output").bounds().bottom() - toolbar.top();
         let divider = Point {
-            x: summary.center().x,
-            y: summary.top() - px(2.),
+            x: toolbar.center().x,
+            y: toolbar.top() - px(2.),
         };
         window.drag(
             divider,
@@ -704,7 +758,7 @@ fn activity_resize_height_survives_collapse_reopen(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.render_frame(cx);
         let resized = window.find("activity-output").bounds().bottom()
-            - window.find("activity-summary-row").bounds().top();
+            - window.find("activity-toolbar").bounds().top();
         assert!(
             resized >= initial + px(50.),
             "the divider must actually move: {initial:?} -> {resized:?}"
@@ -715,7 +769,7 @@ fn activity_resize_height_survives_collapse_reopen(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.render_frame(cx);
         let reopened = window.find("activity-output").bounds().bottom()
-            - window.find("activity-summary-row").bounds().top();
+            - window.find("activity-toolbar").bounds().top();
         assert!(
             (reopened - resized).abs() <= px(1.),
             "Activity height changed after collapse: {resized:?} -> {reopened:?}"
@@ -738,6 +792,8 @@ fn activity_tracks_origin_collapse_filter_cancel_and_late_events(cx: &mut TestAp
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("activity-toolbar").is_none());
+        window.click("activity-toggle", cx);
         assert_eq!(
             window.find("output-empty").label(),
             Some("Waiting for output…")
@@ -830,7 +886,7 @@ fn themes_survive_mode_changes_and_narrow_dependencies_keep_selection(cx: &mut T
         assert!(window.find("dependencies:Signal").visible());
         assert!(
             window.find("package-detail").bounds().top()
-                >= window.find("package-list").bounds().bottom()
+                >= window.find("dependencies:Signal").bounds().bottom()
         );
         window.click("dependencies:Unfamiliar", cx);
         for appearance in [Appearance::Light, Appearance::Dark, Appearance::System] {

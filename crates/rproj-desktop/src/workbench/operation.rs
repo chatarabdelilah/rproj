@@ -9,6 +9,7 @@ pub(super) enum RunStatus {
     StoppingAfterItem,
     Stopped,
     Succeeded,
+    StudioGuidance,
     Failed(String),
     Cancelled,
 }
@@ -21,12 +22,14 @@ impl RunStatus {
             Self::StoppingAfterItem => "Stopping after active item…",
             Self::Stopped => "Stopped",
             Self::Succeeded => "Succeeded",
+            Self::StudioGuidance => "Studio guidance · No tests ran",
             Self::Failed(message) => message,
             Self::Cancelled => "Cancelled",
         }
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Run {
     pub(super) id: u64,
     pub(super) operation: Operation,
@@ -50,10 +53,30 @@ impl Run {
 pub(super) struct OperationPresentation {
     next_id: u64,
     pub(super) latest: Option<Run>,
+    last_check: Option<Run>,
+    last_test: Option<Run>,
     pub(super) expanded: bool,
 }
 
 impl OperationPresentation {
+    pub(super) fn check_result(&self, project: &Path, test: bool) -> Option<&Run> {
+        let matches = |run: &&Run| {
+            matches!(
+                (test, run.operation),
+                (true, Operation::Test | Operation::CustomTest) | (false, Operation::Check)
+            )
+        };
+        self.latest
+            .as_ref()
+            .filter(matches)
+            .or(if test {
+                self.last_test.as_ref()
+            } else {
+                self.last_check.as_ref()
+            })
+            .filter(|run| run.project == project)
+    }
+
     pub(super) fn begin(&mut self, operation: Operation, project: PathBuf) -> u64 {
         self.next_id = self.next_id.wrapping_add(1);
         self.latest = Some(Run {
@@ -62,7 +85,6 @@ impl OperationPresentation {
             project,
             status: RunStatus::Running,
         });
-        self.expanded = true;
         self.next_id
     }
 
@@ -105,6 +127,12 @@ impl OperationPresentation {
                 RunStatus::Stopped
             }
             Ok(OperationOutcome::Cancelled) => RunStatus::Cancelled,
+            Ok(OperationOutcome::Failed { code: Some(code) })
+                if self.latest.as_ref().unwrap().operation == Operation::Test
+                    && *code == i32::from(rproj_core::operations::STUDIO_GUIDANCE_EXIT) =>
+            {
+                RunStatus::StudioGuidance
+            }
             Ok(OperationOutcome::Failed { code: Some(code) }) => {
                 RunStatus::Failed(format!("Failed (exit code {code})"))
             }
@@ -116,7 +144,13 @@ impl OperationPresentation {
         if matches!(status, RunStatus::Failed(_)) {
             self.expanded = true;
         }
-        self.latest.as_mut().unwrap().status = status;
+        let run = self.latest.as_mut().unwrap();
+        run.status = status;
+        match run.operation {
+            Operation::Check => self.last_check = Some(run.clone()),
+            Operation::Test | Operation::CustomTest => self.last_test = Some(run.clone()),
+            _ => {}
+        }
         true
     }
 
@@ -132,23 +166,29 @@ impl OperationPresentation {
             .as_ref()
             .map(|run| {
                 let project = if run.operation.is_setup() {
-                    std::borrow::Cow::Borrowed("Machine Setup")
+                    "Machine Setup".into()
                 } else if run.operation.is_template() {
-                    std::borrow::Cow::Borrowed("Project Template")
+                    "Project Template".into()
                 } else {
-                    run.project
-                        .file_name()
-                        .unwrap_or(run.project.as_os_str())
-                        .to_string_lossy()
+                    let mut parts = run.project.components().rev();
+                    let name = parts.next().map(|p| p.as_os_str()).unwrap_or_default();
+                    let tail = parts
+                        .next()
+                        .map(|p| Path::new(p.as_os_str()).join(name))
+                        .unwrap_or_else(|| PathBuf::from(name));
+                    super::overview::compact_path(&tail.to_string_lossy(), 28)
                 };
                 let status = match &run.status {
                     RunStatus::Failed(_) => "Failed",
                     other => other.label(),
                 };
-                format!(
-                    "{project} · {} · {status}",
-                    super::operation_label(run.operation)
-                )
+                let action = match run.operation {
+                    Operation::Test => "Test",
+                    Operation::CustomTest => "Test with arguments",
+                    Operation::Check => "Check",
+                    other => super::operation_label(other),
+                };
+                format!("{action} · {status} · {project}")
             })
             .unwrap_or_else(|| "No operations yet".into())
     }
@@ -193,8 +233,7 @@ mod tests {
         assert!(!state.expanded);
         assert_eq!(state.summary(), "No operations yet");
         let first = state.begin(Operation::Check, PathBuf::from("original-project"));
-        assert!(state.expanded);
-        state.expanded = false;
+        assert!(!state.expanded);
         assert!(state.finish(first, &Ok(OperationOutcome::Succeeded)));
         assert!(!state.expanded);
         assert!(state.summary().contains("original-project"));
@@ -207,6 +246,34 @@ mod tests {
         assert!(!state.accepts(second));
         assert!(!state.finish(second, &Ok(OperationOutcome::Succeeded)));
         assert!(state.summary().contains("runner failed"));
+    }
+
+    #[test]
+    fn studio_guidance_and_success_respect_panel_choice_and_result_owner() {
+        let mut state = OperationPresentation::default();
+        let live = Path::new("Live/Orbit");
+        let sandbox = Path::new("Sandbox/Orbit");
+        let id = state.begin(Operation::Test, live.into());
+        let code = i32::from(rproj_core::operations::STUDIO_GUIDANCE_EXIT);
+        state.finish(id, &Ok(OperationOutcome::Failed { code: Some(code) }));
+        assert!(!state.expanded);
+        assert!(state.compact_summary().contains("No tests ran"));
+        assert!(state.compact_summary().contains("Live"));
+        assert!(state.check_result(sandbox, true).is_none());
+        state.expanded = true;
+        let id = state.begin(Operation::Check, sandbox.into());
+        assert!(state.expanded);
+        state.finish(id, &Ok(OperationOutcome::Succeeded));
+        assert!(state.expanded);
+        assert_eq!(
+            state.check_result(live, true).unwrap().status,
+            RunStatus::StudioGuidance
+        );
+        assert!(state.check_result(live, false).is_none());
+        state.expanded = false;
+        let id = state.begin(Operation::Check, sandbox.into());
+        state.finish(id, &Ok(OperationOutcome::Failed { code: Some(code) }));
+        assert!(state.expanded);
     }
 
     #[test]

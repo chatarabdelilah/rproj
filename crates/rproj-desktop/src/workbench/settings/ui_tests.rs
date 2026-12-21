@@ -6,6 +6,60 @@ use gpui_kit::{
 use serde_json::json;
 
 #[gpui_kit::test]
+fn inline_editor_settings_recover_after_navigation_and_keep_the_captured_owner(
+    cx: &mut TestAppContext,
+) {
+    let (_project, handle, view) = fixture(cx);
+    let other = tempfile::tempdir().unwrap();
+    cx.update_window(handle, |_, w, cx| {
+        let owner = view.read(cx).project.clone().unwrap();
+        view.update(cx, |this, cx| {
+            this.settings.set(0, json!(true));
+            this.snapshot
+                .as_mut()
+                .unwrap()
+                .tools
+                .push(rproj_core::ToolPin {
+                    alias: "stylua".into(),
+                    source: "JohnnyMorganz/StyLua@2.0.0".into(),
+                    version_requirement: Some("2.0.0".into()),
+                    executable: None,
+                });
+            this.navigate(crate::workbench::Section::Tools);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert_eq!(
+            w.find("tool-stylua").label(),
+            Some("StyLua · 2.0.0 · Missing on PATH")
+        );
+        w.click("tool-stylua", cx);
+        w.click("tool-editor-settings", cx);
+        w.render_frame(cx);
+        assert!(view.read(cx).inline_settings());
+        assert!(w.find("settings-flow").visible());
+        assert!(w.try_find("settings-targets").is_none());
+        w.click("Checks", cx);
+        w.click("Tools", cx);
+        w.click("tool-editor-settings", cx);
+        assert!(view.read(cx).settings.dirty());
+        view.update(cx, |this, cx| {
+            let snapshot = rproj_core::inspect(other.path()).unwrap();
+            this.enter_project(snapshot.root.clone());
+            this.snapshot = Some(snapshot);
+            this.navigate(crate::workbench::Section::Tools);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("resume-settings", cx);
+        assert!(!view.read(cx).inline_settings());
+        assert_eq!(view.read(cx).settings.project.as_ref(), Some(&owner));
+        assert!(view.read(cx).settings.dirty());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn settings_preparation_recovers_without_discarding_unless_source_is_stale(
     cx: &mut TestAppContext,
 ) {

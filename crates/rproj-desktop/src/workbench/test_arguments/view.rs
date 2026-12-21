@@ -25,7 +25,7 @@ impl Workbench {
         let owner = state
             .project
             .as_ref()
-            .map(|p| p.display().to_string())
+            .map(|p| overview::display_path(p))
             .unwrap_or_default();
         let mut rows = div()
             .id("test-argument-rows")
@@ -233,7 +233,9 @@ impl Workbench {
             ));
         }
         div().id("test-arguments-screen").test_support().track_focus(&self.test_args_focus).size_full().min_h_0().v_flex()
+            .when(self.inline_arguments(), |v| v.h_auto().flex_none())
             .child(div().id("test-arguments-scroll").test_support().flex_1().min_h_0().overflow_y_scroll().p_6().v_flex().gap_3()
+                .when(self.inline_arguments(), |v| v.flex_none().p_1())
                 .child(text("test-captured", format!("{} · {owner}", state.name())))
                 .child(if state.dirty() { "Unsubmitted edits" } else { "No unsubmitted edits" })
                 .when(matches!(self.running, Some((Operation::LoadTestContext, _))), |v| v.child(text("test-context-loading", "Reading test context…")))

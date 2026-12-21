@@ -59,17 +59,29 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.workspace.tool = None;
+        self.open_tool_setup(None, window, cx);
+    }
+
+    pub(in super::super) fn open_tool_setup(
+        &mut self,
+        tool: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.project_tool.project.as_ref() == Some(&project) {
+        if self.project_tool.project.as_ref() == Some(&project)
+            && tool.is_none_or(|key| key == self.project_tool.tool)
+        {
             self.show_project_tool(window, cx);
         } else if self.running.is_none()
             && !self.teardown_uncertain()
             && !self.project_tool.dialog_open
         {
             if self.project_tool.project.is_none() {
-                self.capture_project_tool(project, window, cx);
+                self.capture_project_tool(project, tool, window, cx);
                 return;
             }
             self.project_tool.dialog_open = true;
@@ -81,7 +93,7 @@ impl Workbench {
                 let keep = owner.clone(); let replace = owner.clone(); let dismissed = owner.clone();
                 let project = project.clone(); let previous = previous.clone();
                 dialog.title("Keep the captured tool review?")
-                    .child(format!("The review for {name} stays attached to its original project. Replace it with {}?", project.display()))
+                    .child(format!("The review for {name} stays attached to its original project. Replace it with {} for {}?", tool.unwrap_or("a new selection"), project.display()))
                     .footer(DialogFooter::new()
                         .child(Button::new("project-tool-keep-review").primary().label("Keep review").on_click(move |_, w, cx| {
                             w.close_dialog(cx); let _ = keep.update(cx, |this, cx| this.finish_project_tool_dialog(w, cx));
@@ -89,7 +101,7 @@ impl Workbench {
                         .child(Button::new("project-tool-replace").label("Replace review").on_click(move |_, w, cx| {
                             w.close_dialog(cx); let _ = replace.update(cx, |this, cx| {
                                 if this.project_tool.revision == revision && this.project_tool.project == previous && this.running.is_none() && !this.teardown_uncertain() {
-                                    this.capture_project_tool(project.clone(), w, cx);
+                                    this.capture_project_tool(project.clone(),tool, w, cx);
                                 }
                                 this.finish_project_tool_dialog(w, cx);
                             });
@@ -101,6 +113,7 @@ impl Workbench {
     fn capture_project_tool(
         &mut self,
         project: PathBuf,
+        tool: Option<&'static str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -108,7 +121,7 @@ impl Workbench {
         let revision = self.project_tool.revision.wrapping_add(1);
         self.project_tool = Session {
             project: Some(project),
-            tool: "asphalt".into(),
+            tool: tool.unwrap_or("asphalt").into(),
             revision,
             support,
             ..Default::default()
@@ -116,6 +129,9 @@ impl Workbench {
         self.project_tool_query
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.show_project_tool(window, cx);
+        if tool.is_some() {
+            self.prepare_project_tool(cx);
+        }
     }
     fn project_tool_operation(&mut self, operation: Operation) -> Option<(u64, WorkbenchClient)> {
         if self.running.is_some()

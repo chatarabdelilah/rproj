@@ -13,17 +13,16 @@ fn value_label(value: Option<&serde_json::Value>) -> String {
 impl Workbench {
     pub(in super::super) fn settings_entry(&self, cx: &mut Context<Self>) -> AnyElement {
         let available = self.client.is_some() && matches!(self.settings.support, Some(Ok(())));
-        div().v_flex().gap_2().px_6().py_2()
-            .child(Button::new("configure-settings").icon(IconName::Wrench).label("Configure tool settings…")
-                .disabled(!available || self.project.is_none() || self.running.is_some() || self.teardown_uncertain())
-                .on_click(cx.listener(|this, _, window, cx| this.edit_settings(window, cx))))
-            .when(self.settings.project.is_some(), |view| view.child(
-                Button::new("resume-settings").label(format!("Resume settings for {}", self.settings.name()))
-                    .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx)))))
-            .child(div().text_sm().child("Edit one tool's project settings. No installation, machine setup or rproj record required."))
-            .when(!available, |view| view.child(div().text_sm().child(
-                self.settings.support.as_ref().and_then(|r| r.as_ref().err()).cloned()
-                    .unwrap_or_else(|| "Checking Configure Tools support in the bundled CLI…".into()))))
+        Button::new("configure-settings")
+            .icon(IconName::Wrench)
+            .label("All settings…")
+            .disabled(
+                !available
+                    || self.project.is_none()
+                    || self.running.is_some()
+                    || self.teardown_uncertain(),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.edit_settings(window, cx)))
             .into_any_element()
     }
 
@@ -191,7 +190,9 @@ impl Workbench {
                 .min_h_0()
                 .min_w_0()
                 .when(stacked, |v| v.flex_col())
-                .child(targets.when(!stacked, |v| v.w(rems(12.)).flex_none()))
+                .when(!self.inline_settings(), |v| {
+                    v.child(targets.when(!stacked, |v| v.w(rems(12.)).flex_none()))
+                })
                 .child(fields)
                 .into_any_element()
         };
@@ -203,6 +204,7 @@ impl Workbench {
             .track_focus(&self.settings_focus)
             .v_flex()
             .size_full()
+            .when(self.inline_settings(), |v| v.h(px(460.)).flex_none())
             .min_h_0()
             .min_w_0()
             .child(
@@ -217,7 +219,19 @@ impl Workbench {
                     .overflow_x_scroll()
                     .whitespace_nowrap()
                     .text_sm()
-                    .child(captured),
+                    .child(if self.inline_settings() {
+                        format!(
+                            "{} · {} · {}",
+                            tool.map_or("", |t| t.display_name),
+                            tool.map_or("", |t| t.target.relative()),
+                            overview::compact_path(
+                                &overview::display_path(state.project.as_ref().unwrap()),
+                                if stacked { 32 } else { 52 }
+                            )
+                        )
+                    } else {
+                        captured
+                    }),
             )
             .child(
                 div()
@@ -266,7 +280,11 @@ impl Workbench {
                     .child(
                         Button::new("settings-back")
                             .ghost()
-                            .label("Back to project")
+                            .label(if self.inline_settings() {
+                                "Back"
+                            } else {
+                                "Back to project"
+                            })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.settings.visible = false;
                                 this.project_tool.visible = false;
