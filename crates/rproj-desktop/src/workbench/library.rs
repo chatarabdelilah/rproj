@@ -32,6 +32,7 @@ pub(super) struct Library {
     scope: Option<Kind>,
     selected: EntryId,
     guide: Option<Guide>,
+    description: Entity<TextViewState>,
     examples: Vec<Entity<TextViewState>>,
     text: Entity<TextViewState>,
     scroll: UniformListScrollHandle,
@@ -51,6 +52,8 @@ impl Library {
         let entries = browser::entries();
         let selected = EntryId::new(Kind::Package, "scribe");
         let guide = browser::guide(&selected);
+        let summary = description_markdown(guide.as_ref());
+        let description = cx.new(|cx| TextViewState::markdown(&summary, cx));
         let examples = example_views(guide.as_ref(), cx);
         let markdown = guide.as_ref().map(guide_markdown).unwrap_or_default();
         let text = cx.new(|cx| TextViewState::markdown(&markdown, cx));
@@ -83,6 +86,7 @@ impl Library {
             scope: None,
             selected,
             guide,
+            description,
             examples,
             text,
             scroll: UniformListScrollHandle::new(),
@@ -145,6 +149,9 @@ impl Library {
     fn load(&mut self, id: EntryId, cx: &mut Context<Workbench>) {
         self.selected = id;
         self.guide = browser::guide(&self.selected);
+        let summary = description_markdown(self.guide.as_ref());
+        self.description
+            .update(cx, |text, cx| text.set_text(&summary, cx));
         self.examples = example_views(self.guide.as_ref(), cx);
         let markdown = self.guide.as_ref().map(guide_markdown).unwrap_or_default();
         self.text
@@ -182,6 +189,12 @@ fn literal(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+fn description_markdown(guide: Option<&Guide>) -> String {
+    guide
+        .map(|g| literal(&g.entry.description))
+        .unwrap_or_default()
 }
 
 fn example_views(guide: Option<&Guide>, cx: &mut Context<Workbench>) -> Vec<Entity<TextViewState>> {
@@ -311,21 +324,28 @@ impl Workbench {
     fn leave_catalog(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
         self.navigate(section);
         self.focus.focus(window, cx);
-        if let Some((root, key, id)) = self.library.origin.take()
-            && section == Section::Dependencies
+        let origin = self.library.origin.take();
+        if let Some((root, key, id)) = origin
             && self.project.as_ref() == Some(&root)
-            && let Some(snapshot) = self.snapshot.as_ref().filter(|s| s.root == root)
-            && let Some(index) = snapshot.packages.iter().position(|p| {
-                workspace::package_key(p) == key && self.catalog_package(p).as_ref() == Some(&id)
-            })
         {
-            self.selected_package = Some(key);
-            self.package_list.reset(snapshot.packages.len());
-            self.package_list.scroll_to(ListOffset {
-                item_ix: index,
-                offset_in_item: px(0.),
-            });
-            self.library.example_focus.focus(window, cx);
+            // A refresh may have reassigned the same realm and alias.
+            self.selected_package = None;
+            if let Some(snapshot) = self.snapshot.as_ref().filter(|s| s.root == root)
+                && let Some(index) = snapshot.packages.iter().position(|p| {
+                    workspace::package_key(p) == key
+                        && self.catalog_package(p).as_ref() == Some(&id)
+                })
+            {
+                self.selected_package = Some(key);
+                if section == Section::Dependencies {
+                    self.package_list.reset(snapshot.packages.len());
+                    self.package_list.scroll_to(ListOffset {
+                        item_ix: index,
+                        offset_in_item: px(0.),
+                    });
+                    self.library.example_focus.focus(window, cx);
+                }
+            }
         }
         cx.notify();
     }

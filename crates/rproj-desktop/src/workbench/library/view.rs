@@ -330,10 +330,15 @@ impl Workbench {
     fn open_result(&mut self, id: EntryId, window: &mut Window, cx: &mut Context<Self>) {
         // A compact bookmark returns to the activated row. In split view the
         // previous reader and its scroll position are also part of the bookmark.
-        if theme::compact(window) && self.library.selected != id {
-            self.library.load(id.clone(), cx);
+        if theme::compact(window) {
+            if self.library.selected != id {
+                self.library.load(id.clone(), cx);
+            }
+            self.library.reading = false;
+        } else if self.library.selected == id {
+            self.library.guide_focus.focus(window, cx);
+            return;
         }
-        self.library.reading = false;
         self.select_catalog(id, self.library.rows_focus.clone(), cx);
         self.library.guide_focus.focus(window, cx);
     }
@@ -413,7 +418,13 @@ impl Workbench {
                             }))
                     })),
             )
-            .child(div().text_color(muted).child(entry.description.clone()))
+            .child(
+                TextView::new(&library.description).selectable(true).style(
+                    TextViewStyle::default()
+                        .with_foreground(muted)
+                        .with_selection(cx.theme().selection),
+                ),
+            )
             .child(
                 div()
                     .h_flex()

@@ -331,6 +331,7 @@ fn wide_back_and_keyboard_share_the_same_selection_after_project_change(cx: &mut
         let second = view.read(cx).library.at(1).unwrap().id.clone();
         w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
         assert_eq!(view.read(cx).library.selected, second);
+        w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
         view.update(cx, |this, _| {
             this.enter_project(root.path().join("Another"))
         });
@@ -340,6 +341,25 @@ fn wide_back_and_keyboard_share_the_same_selection_after_project_change(cx: &mut
         w.press("enter", cx);
         assert_eq!(view.read(cx).library.selected, first);
         assert!(view.read(cx).library.guide_focus.is_focused(w));
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn replacement_at_the_same_alias_is_not_expanded_on_return(cx: &mut TestAppContext) {
+    let (_root, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            let package = &mut this.snapshot.as_mut().unwrap().packages[0];
+            package.package = Some("evaera/promise".into());
+            this.selected_package = Some(super::workspace::package_key(package));
+            this.show_catalog(Some(EntryId::new(Kind::Package, "promise")), w, cx);
+            this.snapshot.as_mut().unwrap().packages[0].package = Some("other/replacement".into());
+        });
+        w.render_frame(cx);
+        w.click("Dependencies", cx);
+        assert!(view.read(cx).selected_package.is_none());
+        assert!(w.try_find("package-detail").is_none());
     })
     .unwrap();
 }
@@ -433,6 +453,14 @@ fn complete_wrapped_selectable_guides_copy_exact_examples_and_open_exact_urls(
     cx.update(|cx| {
         view.update(cx, |this, cx| {
             let text = this.library.text.read(cx).rendered_text();
+            assert!(
+                this.library
+                    .description
+                    .read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains(&scribe.entry.description)
+            );
             assert!(
                 this.library.examples[0]
                     .read(cx)
