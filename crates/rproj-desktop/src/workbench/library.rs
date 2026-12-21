@@ -3,6 +3,7 @@ use gpui_kit::base::text::TextViewState;
 use rproj_core::catalog::browser::{self, Entry, EntryId, Guide, Kind};
 use std::collections::BTreeMap;
 
+mod luau;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -15,12 +16,15 @@ struct Bookmark {
     scope: Option<Kind>,
     list_offset: Point<Pixels>,
     guide_offset: Point<Pixels>,
-    page_offset: Point<Pixels>,
+    reading: bool,
     focus: FocusHandle,
 }
 
 pub(super) struct Library {
     pub(super) visible: bool,
+    origin: Option<(PathBuf, String, EntryId)>,
+    pub(super) example_focus: FocusHandle,
+    reading: bool,
     entries: Vec<Entry>,
     indices: Vec<usize>,
     query: Entity<InputState>,
@@ -28,10 +32,12 @@ pub(super) struct Library {
     scope: Option<Kind>,
     selected: EntryId,
     guide: Option<Guide>,
+    examples: Vec<Entity<TextViewState>>,
     text: Entity<TextViewState>,
     scroll: UniformListScrollHandle,
     guide_scroll: ScrollHandle,
-    page_scroll: ScrollHandle,
+    results_focus: FocusHandle,
+    guide_focus: FocusHandle,
     focus: FocusHandle,
     rows_focus: FocusHandle,
     related_focus: BTreeMap<EntryId, FocusHandle>,
@@ -45,10 +51,10 @@ impl Library {
         let entries = browser::entries();
         let selected = EntryId::new(Kind::Package, "scribe");
         let guide = browser::guide(&selected);
+        let examples = example_views(guide.as_ref(), cx);
         let markdown = guide.as_ref().map(guide_markdown).unwrap_or_default();
         let text = cx.new(|cx| TextViewState::markdown(&markdown, cx));
-        let query =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search all catalog sections"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search guides"));
         let subscription = cx.subscribe(&query, |this, input, event, cx| {
             if matches!(event, InputEvent::Change) {
                 let query = input.read(cx).value().to_string();
@@ -67,6 +73,9 @@ impl Library {
             .collect();
         Self {
             visible: false,
+            origin: None,
+            example_focus: cx.focus_handle().tab_stop(true),
+            reading: false,
             indices: (0..entries.len()).collect(),
             entries,
             query,
@@ -74,10 +83,12 @@ impl Library {
             scope: None,
             selected,
             guide,
+            examples,
             text,
             scroll: UniformListScrollHandle::new(),
             guide_scroll: ScrollHandle::default(),
-            page_scroll: ScrollHandle::default(),
+            results_focus: cx.focus_handle(),
+            guide_focus: cx.focus_handle().tab_stop(true),
             focus: cx.focus_handle(),
             rows_focus: cx.focus_handle().tab_stop(true),
             related_focus,
@@ -88,13 +99,17 @@ impl Library {
     }
 
     fn filter(&mut self) {
+        self.reading = false;
+        let query = self.query_text.trim().to_ascii_lowercase();
         self.indices = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| {
                 self.scope.is_none_or(|kind| kind == entry.id.kind)
-                    && entry.matches(&self.query_text)
+                    && (entry.matches(&query)
+                        || package_source(entry)
+                            .is_some_and(|s| s.to_ascii_lowercase().contains(&query)))
             })
             .map(|(i, _)| i)
             .collect();
@@ -109,10 +124,10 @@ impl Library {
         self.entries.get(*self.indices.get(index)?)
     }
 
-    fn selection_visible(&self) -> bool {
+    fn selected_index(&self) -> Option<usize> {
         self.indices
             .iter()
-            .any(|&i| self.entries[i].id == self.selected)
+            .position(|&i| self.entries[i].id == self.selected)
     }
 
     fn bookmark(&self, focus: FocusHandle) -> Bookmark {
@@ -122,7 +137,7 @@ impl Library {
             scope: self.scope,
             list_offset: self.scroll.0.borrow().base_handle.offset(),
             guide_offset: self.guide_scroll.offset(),
-            page_offset: self.page_scroll.offset(),
+            reading: self.reading,
             focus,
         }
     }
@@ -130,12 +145,27 @@ impl Library {
     fn load(&mut self, id: EntryId, cx: &mut Context<Workbench>) {
         self.selected = id;
         self.guide = browser::guide(&self.selected);
+        self.examples = example_views(self.guide.as_ref(), cx);
         let markdown = self.guide.as_ref().map(guide_markdown).unwrap_or_default();
         self.text
             .update(cx, |text, cx| text.set_text(&markdown, cx));
         self.guide_scroll.set_offset(Point::default());
         self.copied = None;
     }
+
+    pub(super) fn project_changed(&mut self) {
+        if self.origin.take().is_some() {
+            self.history.clear();
+        }
+    }
+}
+
+fn package_source(entry: &Entry) -> Option<&'static str> {
+    if entry.id.kind != Kind::Package {
+        return None;
+    }
+    let spec = rproj_core::catalog::wally_packages::find(&entry.id.key)?;
+    Some(spec.source.split_once('@')?.0)
 }
 
 // Guidance is structured plain text. Escape Markdown punctuation instead of
@@ -154,35 +184,31 @@ fn literal(text: &str) -> String {
     out
 }
 
+fn example_views(guide: Option<&Guide>, cx: &mut Context<Workbench>) -> Vec<Entity<TextViewState>> {
+    guide
+        .into_iter()
+        .flat_map(|g| &g.examples)
+        .map(|example| {
+            let markdown = example_markdown(&example.code);
+            cx.new(|cx| TextViewState::markdown(&markdown, cx))
+        })
+        .collect()
+}
+
+fn example_markdown(code: &str) -> String {
+    // Keep bundled examples literal even if they contain Markdown delimiters.
+    let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("{fence}\n{code}\n{fence}")
+}
+
 fn guide_markdown(guide: &Guide) -> String {
-    let mut out = format!(
-        "# {}\n\n{}\n\n",
-        literal(&guide.entry.name),
-        literal(&guide.entry.description)
-    );
+    let mut out = String::new();
     for section in &guide.sections {
         out.push_str(&format!(
-            "## {}\n\n{}\n\n",
+            "**{}**\n\n{}\n\n",
             literal(&section.heading),
             literal(&section.text)
-        ));
-    }
-    for example in &guide.examples {
-        // Fence longer than any run in the bundled example; code bytes are unchanged.
-        let fence = "`".repeat(
-            example
-                .code
-                .split(|c| c != '`')
-                .map(str::len)
-                .max()
-                .unwrap_or(0)
-                .max(2)
-                + 1,
-        );
-        out.push_str(&format!(
-            "## {}\n\n{fence}luau\n{}\n{fence}\n\n",
-            literal(&example.label),
-            example.code
         ));
     }
     out
@@ -207,31 +233,57 @@ impl Workbench {
         self.creation.visible = false;
         self.source.visible = false;
         self.library.visible = true;
+        self.library.origin = None;
+        self.library.reading = false;
+        self.library.history.clear();
         if let Some(id) = id {
-            self.select_catalog(id, self.library.rows_focus.clone(), cx);
+            if let (Some(root), Some(key)) = (&self.project, &self.selected_package) {
+                self.library.origin = Some((root.clone(), key.clone(), id.clone()));
+            }
+            self.library.load(id, cx);
+            if let Some(index) = self.library.selected_index() {
+                self.library
+                    .scroll
+                    .scroll_to_item(index, ScrollStrategy::Nearest);
+            }
+            self.library.reading = true;
+            self.library.guide_focus.focus(window, cx);
+        } else {
+            self.library
+                .query
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
         }
-        self.library
-            .query
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
         cx.notify();
     }
 
     fn select_catalog(&mut self, id: EntryId, return_focus: FocusHandle, cx: &mut Context<Self>) {
-        if self.library.selected != id {
+        if self.library.selected != id || !self.library.reading {
             let bookmark = self.library.bookmark(return_focus);
             self.library.history.push_back(bookmark);
             while self.library.history.len() > HISTORY_LIMIT {
                 self.library.history.pop_front();
             }
-            self.library.load(id, cx);
+            if id != self.library.selected {
+                self.library.load(id, cx);
+            }
+            self.library.reading = true;
         }
         cx.notify();
     }
 
     fn catalog_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(bookmark) = self.library.history.pop_back() else {
+            if self.library.origin.is_some() {
+                self.leave_catalog(Section::Dependencies, window, cx);
+            } else if self.library.reading {
+                self.library.reading = false;
+                self.library.rows_focus.focus(window, cx);
+                cx.notify();
+            } else {
+                self.leave_catalog(self.section, window, cx);
+            }
             return;
         };
         self.library.query_text = bookmark.query.clone();
@@ -252,7 +304,29 @@ impl Workbench {
             .base_handle
             .set_offset(bookmark.list_offset);
         self.library.guide_scroll.set_offset(bookmark.guide_offset);
-        self.library.page_scroll.set_offset(bookmark.page_offset);
+        self.library.reading = bookmark.reading;
+        cx.notify();
+    }
+
+    fn leave_catalog(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        self.navigate(section);
+        self.focus.focus(window, cx);
+        if let Some((root, key, id)) = self.library.origin.take()
+            && section == Section::Dependencies
+            && self.project.as_ref() == Some(&root)
+            && let Some(snapshot) = self.snapshot.as_ref().filter(|s| s.root == root)
+            && let Some(index) = snapshot.packages.iter().position(|p| {
+                workspace::package_key(p) == key && self.catalog_package(p).as_ref() == Some(&id)
+            })
+        {
+            self.selected_package = Some(key);
+            self.package_list.reset(snapshot.packages.len());
+            self.package_list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+            self.library.example_focus.focus(window, cx);
+        }
         cx.notify();
     }
 

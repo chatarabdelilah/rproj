@@ -187,7 +187,16 @@ Background states are Preparing, Watching, Stopping, Stopped, Failed, and Unresp
 
 ### Catalog
 
-Use **Catalog** in the desktop app to browse packages, tools, and examples. Run `rproj info` for the plain catalog listing or `rproj info <key>` for one entry.
+Search **Catalog** for packages, tools, capabilities, generated files, settings and
+topics. Select a guide beside the results or open it full width in a compact window.
+Use **Back** or `Esc` to retrace your steps. File guides explain what setup generates.
+Check **Overview** for the files in the current project.
+
+Expand a recognized package in **Dependencies** and choose **View in Catalog**.
+Use **Copy** for the plain Luau example. Adjust imports for the aliases and realms
+in `wally.toml`. **Dependencies** returns to the expanded package from any related guide.
+
+Run `rproj info` for the plain catalog listing or `rproj info <key>` for one entry.
 
 ### New Project
 

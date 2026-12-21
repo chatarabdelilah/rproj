@@ -519,6 +519,7 @@ fn related(id: &EntryId) -> Vec<EntryId> {
         }
     }
     for (a, b) in [
+        ((Kind::Tool, "wally"), (Kind::File, "wally.toml")),
         ((Kind::Package, "scribe"), (Kind::Package, "profilestore")),
         ((Kind::Package, "scribe"), (Kind::Tool, "scribe-studio")),
         (
@@ -530,6 +531,11 @@ fn related(id: &EntryId) -> Vec<EntryId> {
         ((Kind::Topic, "ci"), (Kind::Topic, "check")),
     ] {
         edge(EntryId::new(a.0, a.1), EntryId::new(b.0, b.1));
+    }
+    // Keep the general Wally guides concise by linking from packages one way.
+    if id.kind == Kind::Package {
+        result.insert(EntryId::new(Kind::Tool, "wally"));
+        result.insert(EntryId::new(Kind::File, "wally.toml"));
     }
     result.into_iter().collect()
 }
