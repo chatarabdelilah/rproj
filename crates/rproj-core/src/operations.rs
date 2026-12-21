@@ -83,6 +83,9 @@ impl Operation {
     }
 }
 
+/// Reserved by the private default Test worker. Direct CLI exit codes are independent.
+pub const STUDIO_GUIDANCE_EXIT: u8 = 254;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OperationOutcome {
     Succeeded,

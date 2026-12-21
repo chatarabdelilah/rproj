@@ -23,6 +23,36 @@ fn project() -> TempDir {
 }
 
 #[test]
+fn workspace_matches_the_snapshot_and_finds_unpinned_executable_aliases() {
+    let dir = project();
+    write(
+        dir.path(),
+        "rokit.toml",
+        "[tools]\nstylua = 'JohnnyMorganz/StyLua@2.0.0'\n",
+    );
+    write(
+        dir.path(),
+        "rproj.toml",
+        "[capabilities]\ntest = 'testez'\nformat = 'stylua'\n",
+    );
+    let (snapshot, facts, _) = rproj_core::inspection::inspect_workspace(dir.path()).unwrap();
+    assert_eq!(snapshot.tools.len(), 1);
+    assert!(!facts.executables.contains_key("stylua"));
+    assert!(facts.executables.contains_key("luau-lsp"));
+    assert!(!facts.executables.contains_key("luau-lsp-cli"));
+    let graph = facts.graph.unwrap();
+    assert_eq!(graph.capabilities["format"], "stylua");
+    assert_eq!(
+        graph.test_runner(),
+        Some(rproj_core::creation::graph::TestRunner::TestEz)
+    );
+    assert_eq!(
+        serde_json::to_value(snapshot).unwrap(),
+        serde_json::to_value(inspect(dir.path()).unwrap()).unwrap()
+    );
+}
+
+#[test]
 fn plain_rojo_project_is_inspected_without_adoption_or_writes() {
     let directory = project();
     let path = directory.path().join("default.project.json");

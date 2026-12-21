@@ -12,7 +12,8 @@ use std::{
 };
 
 use rproj_core::operations::{
-    Cancellation, Operation, OperationEvent, OperationOutcome, WorkbenchClient,
+    Cancellation, Operation, OperationEvent, OperationOutcome, STUDIO_GUIDANCE_EXIT,
+    WorkbenchClient,
 };
 
 use crate::test_common::project_snapshot;
@@ -243,7 +244,12 @@ fn shared_dispatcher_reports_pass_fail_and_both_streams_without_changing_fixture
 
     let testez = fixture.run(Operation::Test, 0);
     testez.assert_no_tool_ran();
-    assert_eq!(testez.outcome, OperationOutcome::Failed { code: Some(1) });
+    assert_eq!(
+        testez.outcome,
+        OperationOutcome::Failed {
+            code: Some(i32::from(STUDIO_GUIDANCE_EXIT))
+        }
+    );
     assert!(
         testez
             .stderr
@@ -278,7 +284,12 @@ fn shared_dispatcher_refuses_a_held_watch_guard_and_recovers_after_release() {
         let passed = fixture.run(operation, 0);
         if matches!(operation, Operation::Test) {
             passed.assert_no_tool_ran();
-            assert_eq!(passed.outcome, OperationOutcome::Failed { code: Some(1) });
+            assert_eq!(
+                passed.outcome,
+                OperationOutcome::Failed {
+                    code: Some(i32::from(STUDIO_GUIDANCE_EXIT))
+                }
+            );
             assert!(
                 passed
                     .stderr

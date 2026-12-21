@@ -41,6 +41,17 @@ impl fmt::Display for RunnerFailure {
 
 impl Error for RunnerFailure {}
 
+#[derive(Debug)]
+pub(crate) struct StudioGuidance;
+
+impl fmt::Display for StudioGuidance {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Run TestEZ specs in Roblox Studio with TestEZ Companion. For Lute-native tests, pass explicit arguments, such as `rproj test -- tests`.")
+    }
+}
+
+impl Error for StudioGuidance {}
+
 pub fn run(arguments: &[String]) -> Result<()> {
     let project_dir = std::env::current_dir().context("failed to read current directory")?;
     run_in(&project_dir, arguments)
@@ -66,9 +77,7 @@ fn run_project(
         bail!("Jest Roblox requires the Wally dependency workflow");
     }
     if runner == TestRunner::TestEz && arguments.is_empty() {
-        bail!(
-            "Run TestEZ specs in Roblox Studio with TestEZ Companion. For Lute-native tests, pass explicit arguments, such as `rproj test -- tests`."
-        );
+        bail!(StudioGuidance);
     }
 
     if project_dir.join("rokit.toml").exists() {

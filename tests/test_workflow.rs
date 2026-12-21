@@ -161,7 +161,7 @@ fn default_testez_reports_studio_guidance_without_running_a_tool() {
         .env("RPROJ_NO_LOG", "1")
         .output()
         .unwrap();
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(1));
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("Roblox Studio with TestEZ Companion")
     );

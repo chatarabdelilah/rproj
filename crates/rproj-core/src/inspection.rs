@@ -1,3 +1,7 @@
+use crate::creation::{
+    PackageWorkflow,
+    graph::{ProjectGraph, TestRunner},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -181,26 +185,25 @@ impl ActionAvailability {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct SavedProject {
-    #[serde(default)]
-    mode: String,
-    #[serde(default)]
-    package_workflow: PackageWorkflow,
-    #[serde(default)]
-    packages: Vec<String>,
-    #[serde(default)]
-    dropped: Vec<String>,
-    #[serde(default)]
-    capabilities: BTreeMap<String, String>,
+/// Additional read-only facts for Desktop, kept out of the versioned CLI snapshot.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceFacts {
+    pub graph: Option<ProjectGraph>,
+    pub executables: BTreeMap<&'static str, Option<PathBuf>>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum PackageWorkflow {
-    #[default]
-    Wally,
-    None,
+/// Collect the snapshot and recorded choices from the same configuration reads.
+pub fn inspect_workspace(path: &Path) -> Result<(ProjectSnapshot, WorkspaceFacts, Option<String>)> {
+    let (snapshot, registry, graph) = inspect_project(path)?;
+    let mut executables = BTreeMap::new();
+    for tool in crate::catalog::tool_catalog::ROKIT_TOOLS {
+        if let Some((_, alias)) = crate::project_tool_setup::rokit_target(tool.key)?
+            && !snapshot.tools.iter().any(|pin| pin.alias == alias)
+        {
+            executables.insert(alias, find_executable(alias));
+        }
+    }
+    Ok((snapshot, WorkspaceFacts { graph, executables }, registry))
 }
 
 /// Inspect an existing directory without executing tools, adopting it, or writing files.
@@ -210,6 +213,10 @@ pub fn inspect(path: &Path) -> Result<ProjectSnapshot> {
 }
 
 pub(crate) fn inspect_with_registry(path: &Path) -> Result<(ProjectSnapshot, Option<String>)> {
+    inspect_project(path).map(|(snapshot, registry, _)| (snapshot, registry))
+}
+
+fn inspect_project(path: &Path) -> Result<(ProjectSnapshot, Option<String>, Option<ProjectGraph>)> {
     let root = path
         .canonicalize()
         .with_context(|| format!("cannot inspect {}", path.display()))?;
@@ -228,7 +235,7 @@ pub(crate) fn inspect_with_registry(path: &Path) -> Result<(ProjectSnapshot, Opt
     let (mut rokit_file, rokit) = read_toml(&root, "rokit.toml", &mut diagnostics);
     let (check_file, _) = read_text(&root, ".lute/check.luau", &mut diagnostics);
 
-    let saved = rproj.and_then(|value| match value.try_into::<SavedProject>() {
+    let saved = rproj.and_then(|value| match value.try_into::<ProjectGraph>() {
         Ok(saved) => Some(saved),
         Err(_) => {
             invalid(
@@ -297,12 +304,8 @@ pub(crate) fn inspect_with_registry(path: &Path) -> Result<(ProjectSnapshot, Opt
     };
     let actions = actions(&files, saved.as_ref());
     let saved_packages = saved
-        .map(|saved| {
-            // Reading these fields validates their shape while preserving the full
-            // decision graph's authority over creation and configuration operations.
-            let _ = (saved.mode, saved.dropped);
-            saved.packages
-        })
+        .as_ref()
+        .map(|graph| graph.packages.clone())
         .unwrap_or_default();
     let registry = wally
         .as_ref()
@@ -322,6 +325,7 @@ pub(crate) fn inspect_with_registry(path: &Path) -> Result<(ProjectSnapshot, Opt
             diagnostics,
         },
         registry,
+        saved,
     ))
 }
 
@@ -939,7 +943,7 @@ fn executable_file(path: &Path) -> bool {
     }
 }
 
-fn actions(files: &ProjectFiles, saved: Option<&SavedProject>) -> ProjectActions {
+fn actions(files: &ProjectFiles, saved: Option<&ProjectGraph>) -> ProjectActions {
     let invalid_runtime_file = [&files.rproj, &files.wally, &files.rokit]
         .iter()
         .find(|file| matches!(file.state, FileState::Invalid | FileState::Unreadable))
@@ -949,21 +953,8 @@ fn actions(files: &ProjectFiles, saved: Option<&SavedProject>) -> ProjectActions
                 file.path.file_name().unwrap_or_default().to_string_lossy()
             )
         });
-    let test_runner = saved.and_then(|saved| {
-        saved
-            .capabilities
-            .get("test")
-            .map(String::as_str)
-            .or_else(|| {
-                saved
-                    .packages
-                    .iter()
-                    .any(|package| package == "testez")
-                    .then_some("testez")
-            })
-    });
-    // Existing projects use TestEZ for legacy/unknown test capability keys.
-    let jest = matches!(test_runner, Some("jest-roblox" | "jest-roblox-open-cloud"));
+    let test_runner = saved.and_then(ProjectGraph::test_runner);
+    let jest = test_runner == Some(TestRunner::JestRoblox);
     let jest_problem =
         if jest && saved.is_some_and(|saved| saved.package_workflow != PackageWorkflow::Wally) {
             Some("Jest Roblox requires the Wally dependency workflow")
