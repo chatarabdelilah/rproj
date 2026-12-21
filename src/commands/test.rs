@@ -237,6 +237,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
+    fn runner_failure_cannot_signal_studio_guidance_to_desktop() {
+        let dir = TempDir::new().unwrap();
+        let code = rproj_core::operations::STUDIO_GUIDANCE_EXIT;
+        let error = run_runner(
+            "cmd",
+            &["/C".into(), "exit".into(), code.to_string()],
+            dir.path(),
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains(&format!("exit code {code}")));
+        assert_eq!(
+            error.downcast_ref::<RunnerFailure>().unwrap().exit_code(),
+            code
+        );
+        assert_eq!(crate::internal_result_exit_code(Err(error)), 1);
+    }
+
+    #[test]
     fn only_studio_cli_runs_require_the_local_studio_preflight() {
         assert!(!uses_studio_cli(&[], crate::graph::JestBackend::OpenCloud));
         assert!(uses_studio_cli(&[], crate::graph::JestBackend::Studio));

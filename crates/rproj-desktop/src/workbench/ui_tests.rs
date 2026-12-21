@@ -629,6 +629,46 @@ fn large_dependency_rows_keep_realm_status_and_catalog_identity(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn current_blocker_takes_precedence_over_last_success(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, window, cx| {
+        let id = view.update(cx, |this, cx| {
+            this.section = Section::Checks;
+            let snapshot = this.snapshot.as_mut().unwrap();
+            snapshot.actions.check.available = false;
+            snapshot.actions.check.reason = Some("Check script missing".into());
+            cx.notify();
+            this.operations
+                .begin(Operation::Check, snapshot.root.clone())
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("check-details").label(),
+            Some("Check · Running")
+        );
+        view.update(cx, |this, cx| {
+            this.operations.finish(id, &Ok(OperationOutcome::Succeeded));
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("check-details").label(),
+            Some("Check · Blocked")
+        );
+        window.click("check-details", cx);
+        window.render_frame(cx);
+        view.update(cx, |this, _| {
+            let project = this.project.as_ref().unwrap();
+            assert_eq!(
+                this.operations.check_result(project, false).unwrap().status,
+                super::RunStatus::Succeeded
+            );
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn copy_activity_output_uses_the_current_search(cx: &mut TestAppContext) {
     let (_project, handle, view) = fixture(cx);
     cx.update(|cx| {

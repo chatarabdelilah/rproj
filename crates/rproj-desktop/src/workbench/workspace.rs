@@ -700,14 +700,14 @@ impl Workbench {
             };
             let result = self.operations.check_result(&snapshot.root, test);
             let running = result.is_some_and(|r| self.operations.accepts(r.id));
-            let summary = if let Some(run) = result {
+            let summary = if !running && !action.available {
+                "Blocked".into()
+            } else if let Some(run) = result {
                 match &run.status {
                     RunStatus::Failed(_) => "Failed".into(),
                     RunStatus::StudioGuidance => "No tests ran".into(),
                     status => status.label().to_owned(),
                 }
-            } else if !action.available {
-                "Blocked".into()
             } else if test {
                 runner.into()
             } else if checks.is_empty() {
