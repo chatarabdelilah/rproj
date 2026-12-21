@@ -34,7 +34,7 @@ impl From<anyhow::Error> for ReadFailure {
 pub(super) struct SettingsSession {
     pub(super) visible: bool,
     pub(super) project: Option<PathBuf>,
-    tool: String,
+    pub(super) tool: String,
     loaded: Option<SettingsLoaded>,
     prepared: Option<Prepared>,
     revision: u64,
@@ -50,6 +50,14 @@ pub(super) struct SettingsSession {
     pub(super) teardown_uncertain: bool,
 }
 impl SettingsSession {
+    pub(super) fn tool_key(&self) -> &str {
+        match self.tool.as_str() {
+            "luau-lsp" => "luau-lsp-cli",
+            "stylua-vscode" => "stylua",
+            key => key,
+        }
+    }
+
     pub(super) fn name(&self) -> String {
         self.project
             .as_ref()

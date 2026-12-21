@@ -223,7 +223,7 @@ pub fn inspect_local(path: &Path) -> Result<(crate::ProjectSnapshot, Vec<Local>)
     let entries = local_entries(&snapshot, registry);
     Ok((snapshot, entries))
 }
-fn local_entries(snapshot: &crate::ProjectSnapshot, registry: Option<String>) -> Vec<Local> {
+pub fn local_entries(snapshot: &crate::ProjectSnapshot, registry: Option<String>) -> Vec<Local> {
     let mut entries: Vec<_> = snapshot
         .packages
         .iter()

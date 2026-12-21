@@ -95,9 +95,15 @@ fn internal_result_exit_code(result: anyhow::Result<()>) -> u8 {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("{error:#}");
+            // A runner can return any byte. Keep its actual code in the diagnostic
+            // but never let a runner failure masquerade as Studio guidance.
+            if error.is::<commands::test::StudioGuidance>() {
+                return rproj_core::operations::STUDIO_GUIDANCE_EXIT;
+            }
             error
                 .downcast_ref::<commands::test::RunnerFailure>()
                 .map(commands::test::RunnerFailure::exit_code)
+                .filter(|code| *code != rproj_core::operations::STUDIO_GUIDANCE_EXIT)
                 .unwrap_or(1)
         }
     }

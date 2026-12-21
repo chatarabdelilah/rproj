@@ -6,16 +6,16 @@ use gpui_kit::prelude::FluentBuilder;
 impl Workbench {
     pub(in super::super) fn project_tool_entry(&self, cx: &mut Context<Self>) -> AnyElement {
         let available = self.client.is_some() && matches!(self.project_tool.support, Some(Ok(())));
-        div().v_flex().gap_2().px_6().py_2()
-            .child(Button::new("project-tool-open").icon(IconName::Wrench).label("Set up project tool…")
-                .disabled(!available || self.project.is_none() || self.running.is_some() || self.teardown_uncertain())
-                .on_click(cx.listener(|this, _, w, cx| this.edit_project_tool(w, cx))))
-            .when(self.project_tool.project.is_some(), |v| v.child(
-                Button::new("project-tool-resume").label(format!("Resume tool setup for {}", self.project_tool.name()))
-                    .on_click(cx.listener(|this, _, w, cx| this.show_project_tool(w, cx)))))
-            .child(div().text_sm().child("Review one tool's project pin, missing files and manual next steps. Requires a Rojo project file; no rproj record or completed machine setup required."))
-            .when(!available, |v| v.child(div().text_sm().child(self.project_tool.support.as_ref().and_then(|r| r.as_ref().err()).cloned()
-                .unwrap_or_else(|| "Project Tool Setup needs a matching bundled CLI; checking availability…".into()))))
+        Button::new("project-tool-open")
+            .icon(IconName::Wrench)
+            .label("All tools…")
+            .disabled(
+                !available
+                    || self.project.is_none()
+                    || self.running.is_some()
+                    || self.teardown_uncertain(),
+            )
+            .on_click(cx.listener(|this, _, w, cx| this.edit_project_tool(w, cx)))
             .into_any_element()
     }
     pub(in super::super) fn render_project_tool(
@@ -31,7 +31,11 @@ impl Workbench {
             state
                 .project
                 .as_ref()
-                .map(|p| p.display().to_string())
+                .map(|p| if self.inline_setup() {
+                    overview::display_path(p)
+                } else {
+                    p.display().to_string()
+                })
                 .unwrap_or_default(),
             state.tool
         );
@@ -104,7 +108,7 @@ impl Workbench {
                 body = body.child(note.clone());
             }
             body = body.child("No version is resolved until installation. Existing pins are preserved, not updated. File creation does not prove tool installation succeeded. Credentials and creator IDs are configured manually; setup uploads no assets.");
-        } else {
+        } else if !self.inline_setup() {
             let query = self.project_tool_query.read(cx).value();
             let matches = choices(&query);
             let list = div()
@@ -187,7 +191,9 @@ impl Workbench {
         }
         let watch_conflict = state.watch_conflict(self.watch.as_ref());
         div().id("project-tool-screen").test_support().track_focus(&self.project_tool_focus).size_full().min_h_0().v_flex()
+            .when(self.inline_setup(), |v| v.h_auto().flex_none())
             .child(div().id("project-tool-scroll").test_support().flex_1().min_h_0().overflow_y_scroll().p_6().v_flex().gap_3()
+                .when(self.inline_setup(), |v| v.flex_none().p_1())
                 .child(text("project-tool-captured", captured))
                 .child("Tool → Review → Results · Captured project; browsing another project never retargets this review.")
                 .when(state.loading, |v| v.child(text("project-tool-loading", "Working on captured tool setup…")))
@@ -196,8 +202,14 @@ impl Workbench {
                 .when(!available, |v| v.child("Execution is unavailable. Use a matching desktop/CLI distribution; other workflows remain available."))
                 .child(body))
             .child(div().h_flex().flex_wrap().gap_2().p_3().border_t_1().border_color(cx.theme().border)
-                .child(Button::new("project-tool-back").label("Choose tool").disabled(busy || state.dialog_open || (state.plan.is_none() && state.result.is_none()))
-                    .on_click(cx.listener(|this, _, w, cx| this.choose_project_tool_again(w, cx))))
+                .child(Button::new("project-tool-back").label(if self.inline_setup() {"Back"} else {"Choose tool"}).disabled(busy || state.dialog_open || (!self.inline_setup() && state.plan.is_none() && state.result.is_none()))
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        if this.inline_setup() {
+                            this.project_tool.visible = false;
+                            this.focus.focus(w,cx);
+                            cx.notify();
+                        } else {this.choose_project_tool_again(w, cx)}
+                    })))
                 .child(Button::new("project-tool-prepare").label(if state.plan.is_some() || state.result.is_some() || state.error.is_some() { "Refresh review" } else { "Review setup" })
                     .disabled(busy || !available || state.dialog_open).on_click(cx.listener(|this, _, _, cx| this.prepare_project_tool(cx))))
                 .child(Button::new("project-tool-apply").primary().label("Set up tool…")

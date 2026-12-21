@@ -67,6 +67,7 @@ fn main() {{
             this.section = crate::workbench::Section::Checks;
         });
         w.render_frame(cx);
+        w.click("test-details", cx);
         w.click("edit-test-arguments", cx);
         assert!(!view.read(cx).test_args.visible);
         w.click("run-tests", cx);

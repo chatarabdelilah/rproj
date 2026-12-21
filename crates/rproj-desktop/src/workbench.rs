@@ -22,6 +22,7 @@ mod ui_tests;
 mod updates;
 mod upgrade;
 mod view;
+mod workspace;
 use operation::{OperationPresentation, RunStatus, WatchSwitch};
 
 use gpui_kit::component::{
@@ -191,6 +192,12 @@ impl Section {
     }
 }
 
+struct Inspection {
+    snapshot: ProjectSnapshot,
+    facts: rproj_core::inspection::WorkspaceFacts,
+    fingerprint: String,
+}
+
 enum Event {
     #[cfg(windows)]
     DesktopUpdate(self_update::Message),
@@ -296,7 +303,7 @@ enum Event {
     Connected(Result<WorkbenchClient, String>),
     Preferences(Result<(DesktopState, PathBuf), String>),
     PreferenceError(String),
-    Inspected(u64, Box<Result<(ProjectSnapshot, String), String>>),
+    Inspected(u64, Box<Result<Inspection, String>>),
     Status(Result<WatchStatus, String>),
     Progress(u64, OperationEvent),
     Complete(u64, Result<OperationOutcome, String>),
@@ -411,33 +418,57 @@ impl Activity {
             }
         }
     }
-    fn displayed(&self) -> impl Iterator<Item = String> + '_ {
+    fn rows(&self) -> impl Iterator<Item = (Option<&str>, String)> + '_ {
         self.lines
             .iter()
             .zip(&self.origins)
-            .map(|(line, origin)| {
-                origin
-                    .as_ref()
-                    .map(|origin| format!("[{origin}] {line}"))
-                    .unwrap_or_else(|| line.clone())
-            })
+            .map(|(line, origin)| (origin.as_deref(), line.clone()))
             .chain(
                 self.partial
                     .iter()
                     .enumerate()
                     .filter(|(_, text)| !text.is_empty())
                     .map(|(stream, text)| {
-                        let text = if stream == 1 {
-                            format!("[stderr] {text}")
-                        } else {
-                            text.clone()
-                        };
-                        self.origin
-                            .as_ref()
-                            .map(|origin| format!("[{origin}] {text}"))
-                            .unwrap_or(text)
+                        (
+                            self.origin.as_deref(),
+                            if stream == 1 {
+                                format!("[stderr] {text}")
+                            } else {
+                                text.clone()
+                            },
+                        )
                     }),
             )
+    }
+
+    fn displayed(&self) -> impl Iterator<Item = String> + '_ {
+        self.rows().map(|(origin, line)| match origin {
+            Some(owner) => format!("[{owner}] {line}"),
+            None => line,
+        })
+    }
+
+    // Keep complete paths in searches and clipboard text. On screen, shorten only
+    // the ownership prefix so that the actual output starts inside the viewport.
+    fn visible_rows(&self, query: &str) -> Vec<(String, String)> {
+        self.rows()
+            .filter_map(|(origin, line)| {
+                let Some(owner) = origin else {
+                    return (query.is_empty() || line.to_lowercase().contains(query))
+                        .then(|| (line.clone(), line));
+                };
+                let full = format!("[{owner}] {line}");
+                if !query.is_empty() && !full.to_lowercase().contains(query) {
+                    return None;
+                }
+                let short = overview::compact_path(owner, 38);
+                let body = line
+                    .strip_prefix(owner)
+                    .and_then(|tail| tail.strip_prefix(" · "))
+                    .unwrap_or(&line);
+                Some((full, format!("[{short}] {body}")))
+            })
+            .collect()
     }
     fn append(&mut self, text: &str) {
         for line in text.lines() {
@@ -506,6 +537,8 @@ pub struct Workbench {
     project: Option<PathBuf>,
     snapshot: Option<ProjectSnapshot>,
     selected_package: Option<String>,
+    package_list: ListState,
+    workspace: workspace::State,
     generation: u64,
     inspecting: bool,
     inspection_fingerprint: String,
@@ -528,6 +561,8 @@ pub struct Workbench {
     pending_switch: Option<WatchSwitch>,
     watch_generation: u64,
     activity_height: Pixels,
+    activity_scroll: UniformListScrollHandle,
+    displayed_failure: Option<u64>,
     activity_panels: Entity<resizable::ResizableState>,
     activity: Activity,
     filter: Entity<InputState>,
@@ -676,6 +711,8 @@ impl Workbench {
             project: None,
             snapshot: None,
             selected_package: None,
+            package_list: ListState::new(0, ListAlignment::Top, px(64.)),
+            workspace: workspace::State::default(),
             generation: 0,
             inspecting: false,
             inspection_fingerprint: String::new(),
@@ -697,7 +734,9 @@ impl Workbench {
             operations: OperationPresentation::default(),
             pending_switch: None,
             watch_generation: 0,
-            activity_height: px(180.),
+            activity_height: px(244.),
+            activity_scroll: UniformListScrollHandle::new(),
+            displayed_failure: None,
             // Keep the divider state alive while the expanded panel is unmounted.
             activity_panels: cx.new(|_| resizable::ResizableState::default()),
             activity: Activity::default(),
@@ -773,6 +812,8 @@ impl Workbench {
         self.inspecting = false;
         self.snapshot = None;
         self.selected_package = None;
+        self.package_list.reset(0);
+        self.workspace = workspace::State::default();
         self.error = None;
         self.inspection_fingerprint.clear();
     }
@@ -785,6 +826,7 @@ impl Workbench {
         self.project = None;
         self.snapshot = None;
         self.selected_package = None;
+        self.workspace = workspace::State::default();
         self.inspecting = false;
         self.error = None;
         self.inspection_fingerprint.clear();
@@ -804,22 +846,22 @@ impl Workbench {
         let sender = self.sender.clone();
         let updates = self.section == Section::Updates;
         std::thread::spawn(move || {
-            let snapshot = if updates {
-                rproj_core::updates::inspect_local(&path).map(|(snapshot, entries)| {
-                    let _ = sender.send(Event::UpdatesInventory(
-                        generation,
-                        snapshot.root.clone(),
-                        entries,
-                    ));
-                    snapshot
-                })
-            } else {
-                rproj_core::inspect(&path)
-            };
-            let result = snapshot
-                .and_then(|snapshot| {
+            let result = rproj_core::inspection::inspect_workspace(&path)
+                .and_then(|(snapshot, facts, registry)| {
+                    if updates {
+                        let entries = rproj_core::updates::local_entries(&snapshot, registry);
+                        let _ = sender.send(Event::UpdatesInventory(
+                            generation,
+                            snapshot.root.clone(),
+                            entries,
+                        ));
+                    }
                     let fingerprint = serde_json::to_string(&snapshot)?;
-                    Ok((snapshot, fingerprint))
+                    Ok(Inspection {
+                        snapshot,
+                        facts,
+                        fingerprint,
+                    })
                 })
                 .map_err(|error| {
                     if error
@@ -1069,14 +1111,21 @@ impl Workbench {
                 Event::Inspected(generation, result) if generation == self.generation => {
                     self.inspecting = false;
                     match *result {
-                        Ok((snapshot, fingerprint)) => {
+                        Ok(Inspection {
+                            snapshot,
+                            facts,
+                            fingerprint,
+                        }) => {
                             if fingerprint == self.inspection_fingerprint
+                                && self.workspace.facts == facts
                                 && self.snapshot.is_some()
                                 && self.error.is_none()
                             {
                                 continue;
                             }
                             self.inspection_fingerprint = fingerprint;
+                            self.workspace.facts = facts;
+                            self.reset_package_list(snapshot.packages.len());
                             if self.snapshot.is_none() {
                                 self.remember(snapshot.root.clone());
                             }
@@ -1653,7 +1702,14 @@ mod tests {
                     rproj_core::catalog::browser::package_entries().unwrap()
                 );
                 this.sender
-                    .send(Event::Inspected(0, Box::new(Ok((snapshot, fingerprint)))))
+                    .send(Event::Inspected(
+                        0,
+                        Box::new(Ok(super::Inspection {
+                            snapshot,
+                            fingerprint,
+                            facts: Default::default(),
+                        })),
+                    ))
                     .unwrap();
                 this.sender
                     .send(Event::Status(Ok(super::WatchStatus {
@@ -1714,7 +1770,11 @@ mod tests {
                 this.sender
                     .send(Event::Inspected(
                         0,
-                        Box::new(Ok((snapshot.clone(), fingerprint.clone()))),
+                        Box::new(Ok(super::Inspection {
+                            snapshot: snapshot.clone(),
+                            fingerprint: fingerprint.clone(),
+                            facts: Default::default(),
+                        })),
                     ))
                     .unwrap();
                 this.drain(cx);
@@ -1728,7 +1788,14 @@ mod tests {
                 this.drain(cx);
                 assert!(this.snapshot.is_none());
                 this.sender
-                    .send(Event::Inspected(0, Box::new(Ok((snapshot, fingerprint)))))
+                    .send(Event::Inspected(
+                        0,
+                        Box::new(Ok(super::Inspection {
+                            snapshot,
+                            fingerprint,
+                            facts: Default::default(),
+                        })),
+                    ))
                     .unwrap();
                 this.drain(cx);
                 assert!(
@@ -1747,7 +1814,7 @@ mod tests {
             window.click("dependencies:Signal", cx);
             assert_eq!(
                 window.find("dependencies:Signal").label(),
-                Some("Signal  ·  dependencies")
+                Some("Signal · Unknown · Not locked")
             );
             window.click("Checks", cx);
             window.click("run-checks", cx);

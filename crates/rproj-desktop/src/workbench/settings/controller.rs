@@ -52,13 +52,31 @@ impl Workbench {
         cx.notify();
     }
     pub(in super::super) fn edit_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.tool = None;
+        self.open_tool_settings(
+            if self.settings.project == self.project {
+                self.settings.tool.clone()
+            } else {
+                "stylua".into()
+            },
+            window,
+            cx,
+        );
+    }
+
+    pub(in super::super) fn open_tool_settings(
+        &mut self,
+        tool: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(project) = self.project.clone() else {
             return;
         };
-        if self.settings.project.as_ref() == Some(&project) {
+        if self.settings.project.as_ref() == Some(&project) && self.settings.tool == tool {
             self.show_settings(window, cx);
         } else {
-            self.replace_settings(Replace::Load(project, "stylua".into()), window, cx);
+            self.replace_settings(Replace::Load(project, tool), window, cx);
         }
     }
     pub(super) fn replace_settings(
