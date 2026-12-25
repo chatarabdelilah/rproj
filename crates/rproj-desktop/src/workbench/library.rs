@@ -45,7 +45,7 @@ pub(super) struct Library {
     related_focus: BTreeMap<EntryId, FocusHandle>,
     history: VecDeque<Bookmark>,
     copied: Option<usize>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Library {
@@ -72,6 +72,11 @@ impl Library {
                 }
             }
         });
+        let rows_focus = cx.focus_handle().tab_stop(true);
+        let reveal = cx.on_focus(&rows_focus, window, |this, _, cx| {
+            this.library.reveal_result();
+            cx.notify();
+        });
         let related_focus = entries
             .iter()
             .map(|entry| (entry.id.clone(), cx.focus_handle().tab_stop(true)))
@@ -97,11 +102,11 @@ impl Library {
             results_focus: cx.focus_handle(),
             guide_focus: cx.focus_handle().tab_stop(true),
             focus: cx.focus_handle(),
-            rows_focus: cx.focus_handle().tab_stop(true),
+            rows_focus,
             related_focus,
             history: VecDeque::new(),
             copied: None,
-            _subscription: subscription,
+            _subscriptions: [subscription, reveal],
         }
     }
 
@@ -135,6 +140,13 @@ impl Library {
         self.indices
             .iter()
             .position(|&i| self.entries[i].id == self.selected)
+    }
+
+    fn reveal_result(&self) {
+        if !self.indices.is_empty() {
+            self.scroll
+                .scroll_to_item(self.selected_index().unwrap_or(0), ScrollStrategy::Nearest);
+        }
     }
 
     fn bookmark(&self, focus: FocusHandle) -> Bookmark {
@@ -320,6 +332,11 @@ impl Workbench {
             .borrow()
             .base_handle
             .set_offset(bookmark.list_offset);
+        // A shorter viewport can put the bookmarked row below the fold. The
+        // unmounted list cannot receive a focus event until it is drawn again.
+        if bookmark.focus == self.library.rows_focus {
+            self.library.reveal_result();
+        }
         self.library.guide_scroll.set_offset(bookmark.guide_offset);
         self.library.reading = bookmark.reading;
         cx.notify();
