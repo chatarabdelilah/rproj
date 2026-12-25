@@ -309,6 +309,7 @@ impl Workbench {
             } else if self.library.reading {
                 self.library.reading = false;
                 self.library.rows_focus.focus(window, cx);
+                self.library.reveal_result();
                 cx.notify();
             } else {
                 self.leave_catalog(self.section, window, cx);

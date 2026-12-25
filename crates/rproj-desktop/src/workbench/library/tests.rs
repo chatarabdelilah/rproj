@@ -366,13 +366,24 @@ fn wide_back_and_keyboard_share_the_same_selection_after_project_change(cx: &mut
 
 #[gpui_kit::test]
 fn returning_to_a_shorter_list_reveals_the_keyboard_target(cx: &mut TestAppContext) {
+    for follow_another_result in [false, true] {
+        check_shorter_list(cx, follow_another_result);
+    }
+}
+
+fn check_shorter_list(cx: &mut TestAppContext, follow_another_result: bool) {
     let (_root, handle, view) = fixture(cx);
     cx.update_window(handle, |_, w, cx| {
         view.update(cx, |this, cx| {
             this.show_catalog(Some(EntryId::new(Kind::Package, "promise")), w, cx)
         });
         w.render_frame(cx);
-        w.click("catalog-row-Package-profilestore", cx);
+        if follow_another_result {
+            w.click("catalog-row-Package-profilestore", cx);
+        } else {
+            w.click("catalog-row-Package-promise", cx);
+            assert!(view.read(cx).library.history.is_empty());
+        }
     })
     .unwrap();
     cx.simulate_window_resize(handle, size(px(800.), px(580.)));
