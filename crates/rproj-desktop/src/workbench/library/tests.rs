@@ -341,6 +341,25 @@ fn wide_back_and_keyboard_share_the_same_selection_after_project_change(cx: &mut
         w.press("enter", cx);
         assert_eq!(view.read(cx).library.selected, first);
         assert!(view.read(cx).library.guide_focus.is_focused(w));
+        w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
+        assert_eq!(view.read(cx).library.selected, second);
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("catalog-list").is_none());
+        w.click("catalog-back", cx);
+        assert!(w.find("catalog-list").visible());
+        assert!(view.read(cx).library.rows_focus.is_focused(w));
+        w.press("enter", cx);
+        let library = &view.read(cx).library;
+        assert!(library.guide_focus.is_focused(w));
+        assert_eq!(library.selected, library.at(0).unwrap().id);
+        assert_eq!(
+            library.title.read(cx).rendered_text().as_str().trim(),
+            library.at(0).unwrap().name
+        );
     })
     .unwrap();
 }

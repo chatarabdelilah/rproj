@@ -334,11 +334,13 @@ impl Workbench {
             if self.library.selected != id {
                 self.library.load(id.clone(), cx);
             }
-            self.library.reading = false;
         } else if self.library.selected == id {
             self.library.guide_focus.focus(window, cx);
             return;
         }
+        // This bookmark targets the list even when the previous focus was in
+        // the adjacent reader. Back may run after the list has been hidden.
+        self.library.reading = false;
         self.select_catalog(id, self.library.rows_focus.clone(), cx);
         self.library.guide_focus.focus(window, cx);
     }
@@ -406,7 +408,15 @@ impl Workbench {
                             .when(entry.id.kind == Kind::File, |v| {
                                 v.child(entry_icon(entry, cx))
                             })
-                            .child(entry.name.clone()),
+                            .child(
+                                div().min_w_0().flex_1().child(
+                                    TextView::new(&library.title).selectable(true).style(
+                                        TextViewStyle::default()
+                                            .with_foreground(cx.theme().foreground)
+                                            .with_selection(cx.theme().selection),
+                                    ),
+                                ),
+                            ),
                     )
                     .children(guide.links.iter().enumerate().map(|(index, link)| {
                         let id = entry.id.clone();

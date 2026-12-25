@@ -32,6 +32,7 @@ pub(super) struct Library {
     scope: Option<Kind>,
     selected: EntryId,
     guide: Option<Guide>,
+    title: Entity<TextViewState>,
     description: Entity<TextViewState>,
     examples: Vec<Entity<TextViewState>>,
     text: Entity<TextViewState>,
@@ -52,7 +53,8 @@ impl Library {
         let entries = browser::entries();
         let selected = EntryId::new(Kind::Package, "scribe");
         let guide = browser::guide(&selected);
-        let summary = description_markdown(guide.as_ref());
+        let (name, summary) = header_markdown(guide.as_ref());
+        let title = cx.new(|cx| TextViewState::markdown(&name, cx));
         let description = cx.new(|cx| TextViewState::markdown(&summary, cx));
         let examples = example_views(guide.as_ref(), cx);
         let markdown = guide.as_ref().map(guide_markdown).unwrap_or_default();
@@ -86,6 +88,7 @@ impl Library {
             scope: None,
             selected,
             guide,
+            title,
             description,
             examples,
             text,
@@ -149,7 +152,8 @@ impl Library {
     fn load(&mut self, id: EntryId, cx: &mut Context<Workbench>) {
         self.selected = id;
         self.guide = browser::guide(&self.selected);
-        let summary = description_markdown(self.guide.as_ref());
+        let (name, summary) = header_markdown(self.guide.as_ref());
+        self.title.update(cx, |text, cx| text.set_text(&name, cx));
         self.description
             .update(cx, |text, cx| text.set_text(&summary, cx));
         self.examples = example_views(self.guide.as_ref(), cx);
@@ -191,9 +195,9 @@ fn literal(text: &str) -> String {
     out
 }
 
-fn description_markdown(guide: Option<&Guide>) -> String {
+fn header_markdown(guide: Option<&Guide>) -> (String, String) {
     guide
-        .map(|g| literal(&g.entry.description))
+        .map(|g| (literal(&g.entry.name), literal(&g.entry.description)))
         .unwrap_or_default()
 }
 
