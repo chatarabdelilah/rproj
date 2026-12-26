@@ -104,7 +104,7 @@ impl Workbench {
                         .overflow_y_scroll()
                         .child(format!(
                             "{} · {:?}. {}",
-                            r.source.display(),
+                            overview::display_path(&r.source),
                             r.status,
                             r.message.as_deref().unwrap_or(
                                 "Confirmed completion. Existing projects were not modified."
@@ -127,14 +127,12 @@ impl Workbench {
                         .aria_label("Search saved setup names and summaries"),
                 );
             if let Some(listing) = &self.saved.listing {
-                list = list.child(
-                    div()
-                        .id("saved-storage-path")
-                        .text_xs()
-                        .max_h(rems(4.))
-                        .overflow_y_scroll()
-                        .child(overview::display_path(&listing.root)),
-                );
+                list = list.child(overview::limited_path_label(
+                    "saved-storage-path",
+                    &listing.root,
+                    if narrow { 57 } else { 28 },
+                    cx,
+                ));
                 let entries: Vec<_> = listing
                     .entries
                     .iter()
@@ -239,7 +237,7 @@ impl Workbench {
         let reuse = loaded.source.clone();
         let reload = loaded.source.name.clone();
         let mut detail=div().id("saved-details").test_support().v_flex().size_full().min_h_0().overflow_y_scroll().gap_3()
-            .child(div().text_lg().child(loaded.source.name.clone())).child(div().id("saved-document-path").text_sm().child(path(&loaded.source).display().to_string()))
+            .child(div().text_lg().child(loaded.source.name.clone())).child(div().id("saved-document-path").text_sm().child(overview::display_path(&path(&loaded.source))))
             .child("Saved compositions affect future reuse only. Management neither changes existing projects nor installs tools; Watch stays running.")
             .when_some(loaded.problem.clone(),|v,p|v.child(p))
             .when_some(loaded.edit_problem.clone(),|v,p|v.child(format!("Editing unavailable: {p}")))
@@ -271,6 +269,11 @@ impl Workbench {
                 .into_any_element();
         };
         let source = edit.loaded.source.clone();
+        let owner = format!(
+            "Editing {} · {}",
+            source.name,
+            overview::display_path(&path(&source))
+        );
         let reload = source.name.clone();
         let blocked = self.running.is_some() || !self.saved.editable();
         let mut editor = div()
@@ -283,19 +286,11 @@ impl Workbench {
                 div()
                     .id("saved-draft-owner")
                     .test_support()
-                    .aria_label(format!(
-                        "Editing {} · {}",
-                        source.name,
-                        path(&source).display()
-                    ))
+                    .aria_label(owner.clone())
                     .text_sm()
                     .max_h(rems(4.))
                     .overflow_y_scroll()
-                    .child(format!(
-                        "Editing {} · {}",
-                        source.name,
-                        path(&source).display()
-                    )),
+                    .child(owner),
             )
             .child(
                 div()
@@ -385,10 +380,16 @@ impl Workbench {
         };
         let review = &prepared.review;
         let mut body=div().id("saved-review").v_flex().size_full().min_h_0().gap_2()
-            .child(div().id("saved-review-owner").text_sm().max_h(rems(4.)).overflow_y_scroll().child(format!("Captured setup: {} · {}",review.source.name,path(&review.source).display())))
+            .child(div().h_flex().gap_2().text_sm()
+                .child("Captured setup")
+                .child(overview::path_label("saved-review-owner", &path(&review.source), true, cx)))
             .child(div().id("saved-review-summary").max_h(rems(8.)).overflow_y_scroll().v_flex().gap_2()
                 .when_some(review.document.as_ref(),|v,d|v.child(if d.replacement.is_some(){"Changed saves can reformat TOML and remove comments. Unknown metadata, provenance and unrelated exclusions are preserved."}else{"No changes. Original bytes and comments will remain untouched."}).children(d.changes.iter().map(|s|div().child(s.clone()))))
-                .when_some(review.destination.as_ref(),|v,p|v.child(format!("Destination: {}. Document bytes are preserved; an existing name will never be overwritten.",p.display())))
+                .when_some(review.destination.as_ref(),|v,p|v
+                    .child(div().h_flex().gap_2().text_sm()
+                        .child("Destination")
+                        .child(overview::path_label("saved-review-destination", p, true, cx)))
+                    .child("Document bytes are preserved. An existing name will never be overwritten."))
                 .when(matches!(review.action,SetupAction::Delete),|v|v.child("Delete permanently removes only this saved document. Existing projects are unaffected.")))
             .child(div().h_flex().flex_wrap().gap_2()
                 .child(Button::new("saved-apply").label(match review.action{SetupAction::Save(_)=>"Save changes…",SetupAction::Rename(_)=>"Rename setup…",SetupAction::Duplicate(_)=>"Duplicate setup…",SetupAction::Delete=>"Delete setup…"}).disabled(disabled || self.saved.ready().is_none()).on_click(cx.listener(|this,_,w,cx|this.confirm_saved(w,cx))))

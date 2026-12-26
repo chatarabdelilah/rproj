@@ -104,7 +104,7 @@ impl Workbench {
             let keep = owner.clone(); let replace = owner.clone(); let closed = owner.clone();
             let action = action.clone(); let project = project.clone();
             dialog.title("Keep the captured settings draft?")
-                .child(format!("Unsaved settings for {} remain session-only. Replacing, reloading or discarding loses these edits.", project.as_ref().map(|p| p.display().to_string()).unwrap_or_default()))
+                .child(format!("Unsaved settings for {} remain session-only. Replacing, reloading or discarding loses these edits.", project.as_deref().map(overview::display_path).unwrap_or_default()))
                 .footer(DialogFooter::new()
                     .child(Button::new("settings-keep-draft").primary().label("Keep draft").on_click(move |_, window, cx| {
                         window.close_dialog(cx); let _ = keep.update(cx, |this, cx| this.finish_settings_dialog(window, cx));
@@ -367,7 +367,7 @@ impl Workbench {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let keep = owner.clone(); let save = owner.clone(); let closed = owner.clone(); let review = review.clone();
             dialog.title("Save settings?")
-                .child(format!("Project: {}. Target: {}. File: {}. Save only the reviewed settings and writer formatting/cleanup effects. Saving does not install or enable a tool. Watch stays unchanged.", review.context.project.display(), review.context.target().unwrap().display_name, review.context.target().unwrap().target.relative()))
+                .child(format!("Project · {}. Target · {}. File · {}. Save only the reviewed settings and writer formatting/cleanup effects. Saving does not install or enable a tool. Watch stays unchanged.", overview::display_path(&review.context.project), review.context.target().unwrap().display_name, review.context.target().unwrap().target.relative()))
                 .footer(DialogFooter::new()
                     .child(Button::new("settings-keep-reviewing").primary().label("Keep reviewing").on_click(move |_, window, cx| {
                         window.close_dialog(cx); let _ = keep.update(cx, |this, cx| this.finish_settings_dialog(window, cx));
@@ -642,13 +642,7 @@ impl Workbench {
         if self.settings_running() {
             let saving = matches!(self.running, Some((Operation::SaveSettings, _)));
             let id = self.operations.latest.as_ref().unwrap().id;
-            let project = self
-                .settings
-                .project
-                .as_ref()
-                .unwrap()
-                .display()
-                .to_string();
+            let project = overview::display_path(self.settings.project.as_ref().unwrap());
             self.settings.dialog_open = true;
             let owner = cx.entity().downgrade();
             window.open_alert_dialog(cx, move |dialog, _, _| {

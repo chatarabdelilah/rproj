@@ -283,32 +283,72 @@ impl Workbench {
     }
 
     fn with_activity(&mut self, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        if self.operations.expanded {
-            v_resizable("project-activity")
-                .with_state(&self.activity_panels)
-                .on_resize(
-                    cx.listener(|this, state: &Entity<resizable::ResizableState>, _, cx| {
-                        if let Some(height) = state.read(cx).sizes().get(1) {
-                            this.activity_height = *height;
-                        }
-                    }),
-                )
-                .child(
-                    resizable_panel()
-                        .size(px(400.))
-                        .size_range(px(140.)..px(2000.))
-                        .child(content),
-                )
-                .child(
-                    resizable_panel()
-                        .size(self.activity_height)
-                        .size_range(px(144.)..px(1000.))
-                        .child(self.render_activity(cx)),
-                )
-                .into_any_element()
-        } else {
-            content
+        // Keep the content's element path stable when Activity opens, including
+        // automatic failure reports while the user is working on another screen.
+        let expanded = self.operations.expanded;
+        v_resizable("project-activity")
+            .with_state(&self.activity_panels)
+            .on_resize(
+                cx.listener(|this, state: &Entity<resizable::ResizableState>, _, cx| {
+                    if let Some(height) = state.read(cx).sizes().get(1) {
+                        this.activity_height = *height;
+                    }
+                }),
+            )
+            .child(
+                resizable_panel()
+                    .size(px(400.))
+                    .size_range(px(140.)..Pixels::MAX)
+                    .child(content),
+            )
+            .child(
+                resizable_panel()
+                    .size(self.activity_height)
+                    .size_range(px(144.)..px(1000.))
+                    .visible(expanded)
+                    .when(expanded, |panel| panel.child(self.render_activity(cx))),
+            )
+            .into_any_element()
+    }
+
+    fn collapse_activity(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.operations.expanded = false;
+        self.activity_toggle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn activity_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "escape" {
+            self.collapse_activity(window, cx);
+            cx.stop_propagation();
+            return;
         }
+        let state = self.activity_scroll.0.borrow();
+        let scroll = &state.base_handle;
+        let Some(size) = state.last_item_size else {
+            return;
+        };
+        let line = size.item.height;
+        let page = (scroll.bounds().size.height - line).max(line);
+        let max = scroll.max_offset();
+        let mut offset = scroll.offset();
+        match event.keystroke.key.as_str() {
+            "up" => offset.y += line,
+            "down" => offset.y -= line,
+            "left" => offset.x += line,
+            "right" => offset.x -= line,
+            "pageup" => offset.y += page,
+            "pagedown" => offset.y -= page,
+            "home" => offset = Point::default(),
+            "end" => offset.y = -max.y,
+            _ => return,
+        }
+        scroll.set_offset(point(
+            offset.x.clamp(-max.x, px(0.)),
+            offset.y.clamp(-max.y, px(0.)),
+        ));
+        cx.stop_propagation();
+        cx.notify();
     }
 
     fn render_activity(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -425,11 +465,8 @@ impl Workbench {
                             .ghost()
                             .icon(gpui_kit::assets::IconName::X)
                             .accessibility_label("Collapse Activity")
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.operations.expanded = false;
-                                this.focus.focus(w, cx);
-                                cx.notify();
-                            })),
+                            .tooltip("Collapse Activity")
+                            .on_click(cx.listener(|this, _, w, cx| this.collapse_activity(w, cx))),
                     ),
             )
             .when(self.activity.omitted > 0, |view| {
@@ -444,8 +481,19 @@ impl Workbench {
                 div()
                     .id("activity-output")
                     .role(Role::Group)
-                    .aria_label("Operation output")
+                    .aria_label("Operation output. Use arrow keys or Page Up and Page Down to scroll. Escape collapses Activity.")
                     .test_support()
+                    .track_focus(&self.activity_focus)
+                    .border_1()
+                    .border_color(gpui_kit::transparent_black())
+                    .focus_visible({
+                        let ring = cx.theme().ring;
+                        move |style| style.border_color(ring)
+                    })
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        this.activity_focus.focus(window, cx);
+                    }))
+                    .on_key_down(cx.listener(Self::activity_key))
                     .flex_1()
                     .min_h_0()
                     .px_4()
@@ -489,6 +537,8 @@ impl Workbench {
             .border_color(cx.theme().sidebar_border)
             .child(
                 Button::new("activity-toggle")
+                    .track_focus(&self.activity_toggle)
+                    .toggled(self.operations.expanded)
                     .ghost()
                     .icon(if self.operations.expanded {
                         IconName::ChevronDown

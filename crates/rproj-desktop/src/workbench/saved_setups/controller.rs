@@ -487,11 +487,11 @@ impl Workbench {
                 .child(format!(
                     "Setup: {}. Source: {}. {} Existing projects and Watch are unaffected. {}",
                     review.source.name,
-                    path(&review.source).display(),
+                    overview::display_path(&path(&review.source)),
                     review
                         .destination
                         .as_ref()
-                        .map(|p| format!("Destination: {}.", p.display()))
+                        .map(|p| format!("Destination · {}.", overview::display_path(p)))
                         .unwrap_or_default(),
                     if matches!(review.action, SetupAction::Delete) {
                         "This permanently removes the saved document."
@@ -633,7 +633,7 @@ impl Workbench {
             self.saved.dialog = true;
             let owner = cx.entity().downgrade();
             window.open_alert_dialog(cx,move |dialog,_,_|{let keep=owner.clone();let close=owner.clone();let dismissed=owner.clone();
-                dialog.title("Saved Setups is still working").child(format!("Captured owner: {}. {} Closing waits for confirmed completion and process teardown, then protects other drafts. Watch remains running.",owner_path.display(),if mutation{"This operation cannot be cancelled; partial file changes may remain."}else{"Reading or review preparation changes no documents."}))
+                dialog.title("Saved Setups is still working").child(format!("Captured owner · {}. {} Closing waits for confirmed completion and process teardown, then protects other drafts. Watch remains running.",overview::display_path(&owner_path),if mutation{"This operation cannot be cancelled; partial file changes may remain."}else{"Reading or review preparation changes no documents."}))
                     .footer(DialogFooter::new().child(Button::new("saved-keep-open").primary().label("Keep open").on_click(move |_,w,cx|{w.close_dialog(cx);let _=keep.update(cx,|this,cx|this.dismiss_saved(w,cx));}))
                         .child(Button::new("saved-close-after").label("Close after operation").on_click(move |_,w,cx|{w.close_dialog(cx);let _=close.update(cx,|this,cx|{this.saved.dialog=false;if this.operations.accepts(id) && this.saved.pending.is_some(){this.saved.close_pending=true;}else if this.saved.last_confirmed==Some((id,true)){this.continue_close(cx);}else{this.saved.error=Some("Completion is unconfirmed; inspect and reload before closing".into());}this.focus_saved(w,cx);cx.notify();});})))
                     .on_close(move |_,w,cx|{let _=dismissed.update(cx,|this,cx|this.dismiss_saved(w,cx));})});

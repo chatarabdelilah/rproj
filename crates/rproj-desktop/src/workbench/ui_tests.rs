@@ -467,6 +467,20 @@ fn creation_stale_preparation_loading_and_errors_do_not_remove_workbench(cx: &mu
 }
 
 #[gpui_kit::test]
+fn inspecting_an_ordinary_recent_path_keeps_one_canonical_entry(cx: &mut TestAppContext) {
+    let (_project, _, view) = fixture(cx);
+    cx.update(|cx| {
+        view.update(cx, |this, _| {
+            let canonical = std::path::PathBuf::from(r"\\?\D:\Games\Live\Orbit");
+            let other = std::path::PathBuf::from(r"D:\Games\Sandbox\Orbit");
+            this.preferences.recent_projects = vec![r"D:\Games\Live\Orbit".into(), other.clone()];
+            this.remember(canonical.clone());
+            assert_eq!(this.preferences.recent_projects, [canonical, other]);
+        });
+    });
+}
+
+#[gpui_kit::test]
 fn success_notice_tracks_the_run_across_navigation_without_stealing_focus(cx: &mut TestAppContext) {
     let (_root, handle, view) = fixture(cx);
     cx.update_window(handle, |_, w, cx| {
@@ -857,6 +871,74 @@ fn copy_activity_output_uses_the_current_search(cx: &mut TestAppContext) {
         cx.read_from_clipboard().unwrap().text().unwrap(),
         "[fixture · Check] Warning first\n[fixture · Check] [stderr] warning still streaming"
     );
+}
+
+#[gpui_kit::test]
+fn activity_preserves_the_scrolled_workspace_and_returns_keyboard_focus(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Tools;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let initial = w.find("tool-stylua").bounds().top();
+        w.scroll(
+            "tool-stylua",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-80.))),
+            cx,
+        );
+        w.render_frame(cx);
+        let scrolled = w.find("tool-stylua").bounds().top();
+        assert!(scrolled < initial);
+        w.click("activity-toggle", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("tool-stylua").bounds().top(), scrolled);
+        w.click("activity-output", cx);
+        w.press("escape", cx);
+        assert!(w.try_find("activity-toolbar").is_none());
+        assert_eq!(w.find("activity-toggle").focused(), Some(true));
+        assert_eq!(w.find("tool-stylua").bounds().top(), scrolled);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn keyboard_can_read_wide_and_long_activity_output(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.operations.expanded = true;
+            this.activity.append(&format!(
+                "{}\n{}",
+                "warning ".repeat(100),
+                "line\n".repeat(80)
+            ));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click("output-filter", cx);
+        for _ in 0..5 {
+            w.press("tab", cx);
+        }
+        assert_eq!(w.find("activity-output").focused(), Some(true));
+        let scroll = view.read(cx).activity_scroll.0.borrow().base_handle.clone();
+        w.press("right", cx);
+        assert!(scroll.offset().x < px(0.));
+        w.press("left", cx);
+        assert_eq!(scroll.offset().x, px(0.));
+        w.press("pagedown", cx);
+        assert!(scroll.offset().y < px(0.));
+        w.press("end", cx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+        w.press("home", cx);
+        assert_eq!(scroll.offset().y, px(0.));
+        w.press("tab", cx);
+        assert_eq!(w.find("activity-toggle").focused(), Some(true));
+    })
+    .unwrap();
 }
 
 #[gpui_kit::test]

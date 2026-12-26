@@ -93,7 +93,7 @@ impl Workbench {
                 let keep = owner.clone(); let replace = owner.clone(); let dismissed = owner.clone();
                 let project = project.clone(); let previous = previous.clone();
                 dialog.title("Keep the captured tool review?")
-                    .child(format!("The review for {name} stays attached to its original project. Replace it with {} for {}?", tool.unwrap_or("a new selection"), project.display()))
+                    .child(format!("The review for {name} stays attached to its original project. Replace it with {} for {}?", tool.unwrap_or("a new selection"), overview::display_path(&project)))
                     .footer(DialogFooter::new()
                         .child(Button::new("project-tool-keep-review").primary().label("Keep review").on_click(move |_, w, cx| {
                             w.close_dialog(cx); let _ = keep.update(cx, |this, cx| this.finish_project_tool_dialog(w, cx));
@@ -291,7 +291,7 @@ impl Workbench {
             let keep = owner.clone(); let apply = owner.clone(); let dismissed = owner.clone();
             let plan = plan.clone();
             dialog.title("Set up tool?")
-                .child(format!("Project: {}. Tool: {}. {} reviewed steps. Downloads, shared cache/trust changes and partial files may remain after failure. Existing pins/files are preserved. No rollback is promised.", plan.project.display(), plan.tool, plan.steps.len()))
+                .child(format!("Project · {}. Tool · {}. {} reviewed steps. Downloads, shared cache/trust changes and partial files may remain after failure. Existing pins/files are preserved. No rollback is promised.", overview::display_path(&plan.project), plan.tool, plan.steps.len()))
                 .footer(DialogFooter::new()
                     .child(Button::new("project-tool-keep-reviewing").primary().label("Keep reviewing").on_click(move |_, w, cx| {
                         w.close_dialog(cx); let _ = keep.update(cx, |this, cx| this.finish_project_tool_dialog(w, cx));
@@ -392,13 +392,7 @@ impl Workbench {
             return None;
         }
         let id = self.operations.latest.as_ref().unwrap().id;
-        let name = self
-            .project_tool
-            .project
-            .as_ref()
-            .unwrap()
-            .display()
-            .to_string();
+        let name = overview::display_path(self.project_tool.project.as_ref().unwrap());
         self.project_tool.dialog_open = true;
         // A new close decision supersedes an earlier Close after setup request.
         // Completion while this dialog is open must wait for the new decision.
