@@ -1,4 +1,6 @@
 pub mod app;
+#[cfg(windows)]
+pub mod build;
 pub mod configure;
 pub mod copy;
 pub mod info;

@@ -115,6 +115,19 @@ fn workbench_status_reports_unresponsive_and_exited_supervisors_truthfully() {
     );
 }
 
+pub(crate) fn with_watching_fixture(action: impl FnOnce(&Path)) {
+    with_workbench_stop_fixture(None, Duration::ZERO, |root| {
+        let before = fs::read(root.join("session.json")).unwrap();
+        action(root);
+        assert_eq!(fs::read(root.join("session.json")).unwrap(), before);
+        assert!(!acquire_shared(&open_lock(root, "owner.lock").unwrap()).unwrap());
+        assert_eq!(
+            structured_status_at(root).unwrap().state,
+            rproj_core::operations::WatchState::Watching
+        );
+    });
+}
+
 fn with_workbench_stop_fixture<R>(
     finish: Option<State>,
     terminal_delay: Duration,
@@ -1101,6 +1114,11 @@ fn installed_rojo_keeps_updating_after_launcher_exit() {
         &std::env::var_os("PATH").unwrap(),
     );
     wait(|| status_at(&session.root).unwrap().unwrap().state == State::Watching);
+    let owner = status_at(&session.root).unwrap().unwrap();
+    crate::commands::build::build_while_watching(&session.project, &session.root);
+    let after = status_at(&session.root).unwrap().unwrap();
+    assert_eq!(after.nonce, owner.nonce);
+    assert_eq!(after.state, State::Watching);
     fs::write(
         session.project.join("src/shared/persistent.luau"),
         "return {}\n",

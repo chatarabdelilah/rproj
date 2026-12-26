@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 
-mod permissions;
+pub(crate) mod permissions;
 
 /// Prepare a complete sibling file without modifying the destination.
 pub(crate) fn stage(

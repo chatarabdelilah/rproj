@@ -6,6 +6,8 @@ use anyhow::Result;
 
 #[cfg(windows)]
 mod windows;
+#[cfg(all(windows, test))]
+pub(crate) use windows::tests::with_watching_fixture;
 #[cfg(windows)]
 pub(crate) use windows::{
     creation_guard, internal_entry, mutation_guard, show_logs, show_status, start_in, stop,

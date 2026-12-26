@@ -3,6 +3,10 @@ use anyhow::{Context, Result, ensure};
 use std::{fs, io::ErrorKind, path::Path};
 
 pub(crate) fn identity(path: &Path, directory: bool) -> Result<Option<String>> {
+    identity_with_links(path, directory).map(|entry| entry.map(|(id, _)| id))
+}
+
+pub(crate) fn identity_with_links(path: &Path, directory: bool) -> Result<Option<(String, u64)>> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -51,19 +55,21 @@ pub(crate) fn identity(path: &Path, directory: bool) -> Result<Option<String>> {
             !info.dwFileAttributes.has(co::FILE_ATTRIBUTE::REPARSE_POINT),
             "Settings path became a reparse point"
         );
-        Ok(Some(format!(
-            "{}:{}",
-            info.dwVolumeSerialNumber,
-            info.nFileIndex()
+        Ok(Some((
+            format!("{}:{}", info.dwVolumeSerialNumber, info.nFileIndex()),
+            u64::from(info.nNumberOfLinks),
         )))
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Ok(Some(format!("{}:{}", meta.dev(), meta.ino())))
+        Ok(Some((
+            format!("{}:{}", meta.dev(), meta.ino()),
+            meta.nlink(),
+        )))
     }
     #[cfg(not(any(windows, unix)))]
     {
-        Ok(Some(format!("{:?}", meta.created()?)))
+        Ok(Some((format!("{:?}", meta.created()?), 0)))
     }
 }

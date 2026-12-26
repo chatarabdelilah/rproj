@@ -86,6 +86,23 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<WatchCommand>,
     },
+    /// Build a place from the current folder's default.project.json with Rojo
+    ///
+    /// Defaults to build/<project name>.rbxl. A missing or unsafe name uses
+    /// the folder name. Unchanged places built here are replaced automatically.
+    /// Restore missing tools and dependencies before retrying. Ctrl+C cancels
+    /// until the final save begins.
+    Build {
+        /// Save inside or outside the project. End the path with .rbxl or .rbxlx.
+        #[arg(short, long, value_name = "PATH")]
+        output: Option<std::path::PathBuf>,
+        /// Choose rbxl or rbxlx. Must match the extension when using -o.
+        #[arg(long)]
+        format: Option<rproj_core::build::Format>,
+        /// Replace an unfamiliar or modified place if it stays unchanged during this build.
+        #[arg(long)]
+        overwrite: bool,
+    },
     /// Restore dependencies and run the project's selected test runner
     Test {
         /// Arguments passed unchanged to Lute or jest-roblox
