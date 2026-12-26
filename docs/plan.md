@@ -1,6 +1,6 @@
 # rproj Roadmap
 
-Updated December 16, 2026. Keep current decisions and open checks here. Put dated
+Updated December 26, 2026. Keep current decisions and open checks here. Put dated
 delivery evidence in release notes, acceptance records or the relevant PR.
 
 ## Current State
@@ -62,6 +62,8 @@ one observed package or tool update at a time.
 Use the relevant rows for [release preparation](releasing.md#maintainer-preparation).
 Record revisions, commands, tool versions, outcomes and missing prerequisites.
 Historical passes establish only what ran on those revisions.
+See the [Desktop redesign review](archive/desktop-redesign-acceptance.md) for
+Windows coverage and remaining display checks.
 
 | Area | Evidence to collect |
 | --- | --- |

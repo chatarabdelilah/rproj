@@ -183,6 +183,11 @@ With Activity collapsed, successful checks and tests show a five-second notice.
 Choose **View Activity** to see the output or dismiss the notice. You can turn
 success notices off in **Settings**. Failures still open Activity.
 
+Open **Activity** and press `Tab` until the output has a focus outline. Use the
+arrow keys to scroll through long lines or move between rows. Use `Page Up` and
+`Page Down` for larger steps, or `Home` and `End` to jump to the first or last row.
+Press `Esc` in the output to collapse Activity and return focus to its button.
+
 **Overview** shows project counts, diagnostics and configuration files. Run Check,
 Test or Watch only for projects you trust. Open **Project actions** (the three dots)
 to edit packages and capabilities, review upgrades or copy source. Returning Home

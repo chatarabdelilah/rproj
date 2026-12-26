@@ -14,20 +14,41 @@ pub(super) struct Details {
 
 // Windows canonicalization adds a verbatim prefix. Keep the PathBuf for all IO,
 // comparisons and persistence. Leave device and volume namespaces intact.
+fn without_prefix(full: &str) -> Option<String> {
+    let rest = full.strip_prefix(r"\\?\")?;
+    if let Some(network) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{network}"));
+    }
+    matches!(
+        rest.as_bytes(),
+        [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
+    )
+    .then(|| rest.to_owned())
+}
+
 pub(super) fn display_path(path: &Path) -> String {
     let full = path.to_string_lossy();
-    if let Some(rest) = full.strip_prefix(r"\\?\") {
-        if let Some(network) = rest.strip_prefix(r"UNC\") {
-            return format!(r"\\{network}");
-        }
-        if matches!(
-            rest.as_bytes(),
-            [b'a'..=b'z' | b'A'..=b'Z', b':', b'\\', ..]
-        ) {
-            return rest.to_owned();
-        }
+    without_prefix(&full).unwrap_or_else(|| full.into_owned())
+}
+
+pub(super) fn ordinary_path(root: &Path) -> Option<PathBuf> {
+    let plain = without_prefix(root.to_str()?)?;
+    // Win32 trims trailing dots and spaces in ordinary paths. Never conflate
+    // those components with a literal name in the verbatim namespace.
+    (!plain.split('\\').any(|part| part.ends_with(['.', ' ']))).then(|| plain.into())
+}
+
+pub(super) fn activity_label(owner: &str) -> String {
+    // Shorten the path independently so a long operation name cannot hide the
+    // parent folder or the project. Search and Copy keep the original string.
+    let (path, operation) = owner.rsplit_once(" · ").unwrap_or((owner, ""));
+    let path = display_path(Path::new(path));
+    if operation.is_empty() {
+        compact_path(&path, 38)
+    } else {
+        let limit = 35usize.saturating_sub(operation.chars().count()).max(24);
+        format!("{} · {operation}", compact_path(&path, limit))
     }
-    full.into_owned()
 }
 
 pub(super) fn compact_path(full: &str, limit: usize) -> String {
@@ -120,8 +141,17 @@ pub(super) fn path_label(
     compact: bool,
     cx: &App,
 ) -> impl IntoElement {
+    limited_path_label(id, path, if compact { 57 } else { 86 }, cx)
+}
+
+pub(super) fn limited_path_label(
+    id: &'static str,
+    path: &Path,
+    limit: usize,
+    cx: &App,
+) -> impl IntoElement {
     let full = display_path(path);
-    let shown = compact_path(&full, if compact { 57 } else { 86 });
+    let shown = compact_path(&full, limit);
     div()
         .id(id)
         .role(Role::Group)
@@ -639,7 +669,7 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
-    use super::{compact_path, display_path, recent_labels};
+    use super::{activity_label, compact_path, display_path, ordinary_path, recent_labels};
     use std::path::Path;
 
     #[test]
@@ -651,6 +681,25 @@ mod tests {
             (r"\\?\Volume{example}\Orbit", r"\\?\Volume{example}\Orbit"),
         ] {
             assert_eq!(display_path(Path::new(original)), display);
+        }
+    }
+
+    #[test]
+    fn verbatim_names_that_cannot_round_trip_do_not_replace_recent_folders() {
+        assert_eq!(ordinary_path(Path::new(r"\\?\C:\Games.\Orbit")), None);
+        assert_eq!(ordinary_path(Path::new(r"\\?\C:\Games\Orbit ")), None);
+        assert_eq!(ordinary_path(Path::new(r"\\?\Volume{example}\Orbit")), None);
+    }
+
+    #[test]
+    fn activity_distinguishes_matching_folders_even_with_long_command_names() {
+        for folder in ["Live", "Sandbox"] {
+            let owner = format!(
+                r"\\?\D:\Games\Experiments\Seasonal events\{folder}\Orbit · Running tests with arguments"
+            );
+            let label = activity_label(&owner);
+            assert!(!label.contains(r"\\?\"));
+            assert!(label.ends_with(&format!(r"{folder}\Orbit · Running tests with arguments")));
         }
     }
 

@@ -464,7 +464,7 @@ impl Activity {
                 if !query.is_empty() && !full.to_lowercase().contains(query) {
                     return None;
                 }
-                let short = overview::compact_path(owner, 38);
+                let short = overview::activity_label(owner);
                 let body = line
                     .strip_prefix(owner)
                     .and_then(|tail| tail.strip_prefix(" · "))
@@ -564,6 +564,8 @@ pub struct Workbench {
     watch_generation: u64,
     activity_height: Pixels,
     activity_scroll: UniformListScrollHandle,
+    activity_focus: FocusHandle,
+    activity_toggle: FocusHandle,
     displayed_failure: Option<u64>,
     activity_panels: Entity<resizable::ResizableState>,
     activity: Activity,
@@ -724,6 +726,8 @@ impl Workbench {
             watch_generation: 0,
             activity_height: px(244.),
             activity_scroll: UniformListScrollHandle::new(),
+            activity_focus: cx.focus_handle().tab_stop(true),
+            activity_toggle: cx.focus_handle().tab_stop(true),
             displayed_failure: None,
             // Keep the divider state alive while the expanded panel is unmounted.
             activity_panels: cx.new(|_| resizable::ResizableState::default()),
@@ -1247,9 +1251,12 @@ impl Workbench {
     }
 
     fn remember(&mut self, root: PathBuf) {
+        // A recent folder may have been stored before inspection supplied its
+        // verbatim Windows path. Keep the inspected path for reopening and Watch.
+        let alias = overview::ordinary_path(&root);
         self.preferences
             .recent_projects
-            .retain(|path| path != &root);
+            .retain(|path| path != &root && Some(path) != alias.as_ref());
         self.preferences.recent_projects.insert(0, root);
         self.preferences.recent_projects.truncate(12);
         self.save_preferences();

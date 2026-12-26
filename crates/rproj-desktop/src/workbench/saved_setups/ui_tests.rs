@@ -402,6 +402,7 @@ fn saved_handoff_protects_creation_and_keeps_other_drafts(cx: &mut TestAppContex
 fn saved_complete_diff_and_long_paths_fit_both_themes_with_activity(cx: &mut TestAppContext) {
     let (_root, handle, view) = fixture(cx);
     edit(&view, cx);
+    cx.simulate_window_scale_factor_change(handle, 1.5);
     cx.update(|cx| {
         view.update(cx, |this, cx| {
             this.saved.show_diff = true;
@@ -416,9 +417,14 @@ fn saved_complete_diff_and_long_paths_fit_both_themes_with_activity(cx: &mut Tes
             cx.update_window(handle, |_, w, cx| {
                 Theme::change(mode, Some(w), cx);
                 w.render_frame(cx);
+                assert_eq!(w.scale_factor(), 1.5);
                 assert!(w.find("saved-flow").visible());
                 assert!(w.find("saved-diff").visible());
                 assert!(w.find("saved-apply").visible());
+                let owner = w.find("saved-review-owner");
+                let path = owner.label().unwrap();
+                assert!(path.ends_with("Example.toml"));
+                assert!(!path.starts_with(r"\\?\"));
                 let diff = w.find("saved-diff").bounds();
                 assert!(diff.size.height > px(0.));
             })

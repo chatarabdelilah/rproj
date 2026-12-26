@@ -490,6 +490,7 @@ impl Workbench {
                 .child("Advanced JSON · Apply valid text to return to Explorer.")
                 .child(
                     Textarea::new(&self.template_inputs.json)
+                        .aria_label("Advanced JSON for the project template")
                         .disabled(!idle)
                         .h_full(),
                 )
@@ -733,7 +734,7 @@ impl Workbench {
                         }
                         _ => "New node name".into(),
                     };
-                    pane = pane.child(hint);
+                    pane = pane.child(hint.clone());
                     let choices = match field {
                         Field::Property(_, ValueKind::Enum(items))
                         | Field::Attribute(_, ValueKind::Enum(items)) => items.clone(),
@@ -771,7 +772,11 @@ impl Workbench {
                         pane = pane.child(Input::new(&self.template_inputs.name).disabled(locked));
                     }
                     pane = pane
-                        .child(Input::new(&self.template_inputs.value).disabled(locked))
+                        .child(
+                            Input::new(&self.template_inputs.value)
+                                .aria_label(hint)
+                                .disabled(locked),
+                        )
                         .child(self.template_button(
                             "template-set",
                             "Apply field to draft",

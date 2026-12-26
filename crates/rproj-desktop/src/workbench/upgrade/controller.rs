@@ -80,10 +80,10 @@ impl Workbench {
         let message = format!(
             "Keep the captured review for {} or explicitly prepare a fresh review for {}. Source changes are never merged automatically. Activity and other drafts stay available.",
             captured
-                .as_ref()
-                .map(|p| p.display().to_string())
+                .as_deref()
+                .map(overview::display_path)
                 .unwrap_or_default(),
-            project.display()
+            overview::display_path(&project)
         );
         let owner = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, _| {
@@ -285,7 +285,7 @@ impl Workbench {
         window.open_alert_dialog(cx, move |dialog, _, _| {
             let keep = owner.clone(); let apply = owner.clone(); let closed = owner.clone(); let review = review.clone();
             dialog.title("Apply all proposed configuration changes?")
-                .child(format!("Project: {}. Apply all {} proposed files; {} safely skipped files stay unchanged. This refreshes generated configuration, not package/tool versions. Failure or cancellation may leave partial changes; no rollback is promised. Watch is never switched.", review.project.display(), review.files.len(), review.skipped.len()))
+                .child(format!("Project · {}. Apply all {} proposed files. {} safely skipped files stay unchanged. Only generated configuration is refreshed. Package and tool versions stay unchanged. Failure or cancellation may leave partial changes. No rollback is promised. Watch is never switched.", overview::display_path(&review.project), review.files.len(), review.skipped.len()))
                 .footer(DialogFooter::new()
                     .child(Button::new("upgrade-keep-reviewing").primary().label("Keep reviewing").on_click(move |_, window, cx| { window.close_dialog(cx); let _ = keep.update(cx, |this, cx| { this.upgrade.dialog_open = false; this.focus_upgrade(window, cx); }); }))
                     .child(Button::new("upgrade-confirm-apply").label("Apply all proposed changes").on_click(move |_, window, cx| { window.close_dialog(cx); let _ = apply.update(cx, |this, cx| {
@@ -372,14 +372,7 @@ impl Workbench {
         }
         self.upgrade.dialog_open = true;
         let id = self.operations.latest.as_ref().unwrap().id;
-        let project = self
-            .operations
-            .latest
-            .as_ref()
-            .unwrap()
-            .project
-            .display()
-            .to_string();
+        let project = overview::display_path(&self.operations.latest.as_ref().unwrap().project);
         let applying = self
             .running
             .as_ref()
