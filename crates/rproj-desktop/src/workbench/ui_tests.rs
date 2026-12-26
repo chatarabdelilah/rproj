@@ -342,7 +342,14 @@ fn creation_close_completes_only_after_owned_cancel_outcome(cx: &mut TestAppCont
         })
     });
     cx.update_window(handle, |_, window, cx| {
-        view.update(cx, |this, cx| assert!(!this.request_close(window, cx)));
+        view.update(cx, |this, cx| {
+            let saved = this.preferences.clone();
+            this.app_settings.saved = Some((saved.clone(), project.path().join("desktop.json")));
+            this.app_settings.saving = true;
+            assert!(!this.request_close(window, cx));
+            assert!(!this.creation.close_dialog);
+            this.saved_preferences(saved, Ok(()), cx);
+        });
     })
     .unwrap();
     cx.run_until_parked();
@@ -455,6 +462,68 @@ fn creation_stale_preparation_loading_and_errors_do_not_remove_workbench(cx: &mu
         assert!(window.try_find("watch-start").is_none());
         window.click("Home", cx);
         assert!(window.try_find("creation-flow").is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn success_notice_tracks_the_run_across_navigation_without_stealing_focus(cx: &mut TestAppContext) {
+    let (_root, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.press("tab", cx);
+        let complete = |this: &mut Workbench, op| {
+            let id = this.begin_project_run(op, "Live/Orbit".into());
+            this.enter_project("Sandbox/Orbit".into());
+            assert!(this.operations.finish(id, &Ok(OperationOutcome::Succeeded)));
+        };
+        view.update(cx, |this, cx| {
+            complete(this, Operation::Check);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(
+            w.find("success-notice")
+                .label()
+                .unwrap()
+                .contains("Check passed · Orbit / Live")
+        );
+        assert_eq!(w.find("project-switcher").focused(), Some(true));
+        w.click("notice-dismiss", cx);
+        assert!(w.try_find("success-notice").is_none());
+        assert_eq!(w.find("project-switcher").focused(), Some(true));
+        view.update(cx, |this, cx| {
+            complete(this, Operation::Test);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(
+            w.find("success-notice")
+                .label()
+                .unwrap()
+                .contains("Test passed")
+        );
+        w.click("notice-activity", cx);
+        assert!(w.find("activity-toolbar").visible());
+        assert!(w.try_find("success-notice").is_none());
+        w.click("activity-close", cx);
+        assert!(w.try_find("success-notice").is_none());
+        view.update(cx, |this, cx| {
+            this.preferences.success_notices = false;
+            complete(this, Operation::CustomTest);
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.try_find("success-notice").is_none());
+        view.update(cx, |this, cx| {
+            let id = this.operations.begin(Operation::Check, "Live/Orbit".into());
+            this.operations.finish(id, &Err("Check failed".into()));
+            cx.notify();
+        });
+        w.render_frame(cx);
+        assert!(w.find("activity-toolbar").visible());
+        w.click("activity-close", cx);
+        assert!(w.try_find("activity-toolbar").is_none());
     })
     .unwrap();
 }

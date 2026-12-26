@@ -5,8 +5,10 @@ mod creation;
 mod diff_view;
 mod file_symbol;
 mod library;
+mod notice;
 mod operation;
 mod overview;
+mod preferences;
 mod project_template;
 mod project_tool;
 mod projects;
@@ -303,7 +305,7 @@ enum Event {
     ),
     Connected(Result<WorkbenchClient, String>),
     Preferences(Result<(DesktopState, PathBuf), String>),
-    PreferenceError(String),
+    PreferencesSaved(DesktopState, Result<(), String>),
     Inspected(u64, Box<Result<Inspection, String>>),
     Status(Result<WatchStatus, String>),
     Progress(u64, OperationEvent),
@@ -545,9 +547,7 @@ pub struct Workbench {
     inspection_fingerprint: String,
     error: Option<String>,
     preferences: DesktopState,
-    preferences_path: Option<PathBuf>,
-    preferences_sender: SyncSender<DesktopState>,
-    preferences_dirty: bool,
+    app_settings: preferences::Settings,
     preferences_error: Option<String>,
     picker_error: Option<String>,
     client: Option<WorkbenchClient>,
@@ -559,6 +559,7 @@ pub struct Workbench {
     watch_log_request: WatchLogRequest,
     running: Option<(Operation, Cancellation)>,
     operations: OperationPresentation,
+    notice: notice::Focus,
     pending_switch: Option<WatchSwitch>,
     watch_generation: u64,
     activity_height: Pixels,
@@ -630,23 +631,10 @@ impl Workbench {
         });
         let preferences = DesktopState::default();
         apply_appearance(preferences.appearance, window, cx);
-        let (preferences_sender, preferences_receiver) = sync_channel::<DesktopState>(1);
         let preferences_events = sender.clone();
         std::thread::spawn(move || {
             let loaded = load_preferences(preferences_override);
-            let path = loaded.as_ref().ok().map(|(_, path)| path.clone());
-            if preferences_events.send(Event::Preferences(loaded)).is_err() {
-                return;
-            }
-            while let Ok(state) = preferences_receiver.recv() {
-                if let Some(path) = &path
-                    && let Err(error) = state.save(path)
-                {
-                    let _ = preferences_events.send(Event::PreferenceError(format!(
-                        "Could not save desktop preferences: {error:#}"
-                    )));
-                }
-            }
+            let _ = preferences_events.send(Event::Preferences(loaded));
         });
         let executor = cx.background_executor().clone();
         let pump = cx.spawn(async move |this, cx| {
@@ -719,9 +707,7 @@ impl Workbench {
             inspection_fingerprint: String::new(),
             error: None,
             preferences,
-            preferences_path: None,
-            preferences_sender,
-            preferences_dirty: false,
+            app_settings: preferences::Settings::new(cx),
             preferences_error: None,
             picker_error: None,
             client: None,
@@ -733,6 +719,7 @@ impl Workbench {
             watch_log_request: WatchLogRequest::default(),
             running: None,
             operations: OperationPresentation::default(),
+            notice: notice::Focus::new(cx),
             pending_switch: None,
             watch_generation: 0,
             activity_height: px(244.),
@@ -1045,6 +1032,7 @@ impl Workbench {
                 }
                 Event::Preferences(loaded) => match loaded {
                     Ok((mut state, path)) => {
+                        self.app_settings.saved = Some((state.clone(), path));
                         // Keep projects opened while asynchronous preference loading was in flight.
                         let opened_before_load = !self.preferences.recent_projects.is_empty();
                         for recent in self.preferences.recent_projects.iter().rev() {
@@ -1053,7 +1041,6 @@ impl Workbench {
                         }
                         state.recent_projects.truncate(12);
                         self.preferences = state;
-                        self.preferences_path = Some(path);
                         match self.preferences.appearance {
                             Appearance::System => Theme::sync_system_appearance(None, cx),
                             Appearance::Light => Theme::change(ThemeMode::Light, None, cx),
@@ -1068,11 +1055,7 @@ impl Workbench {
                     }
                     Err(error) => self.preferences_error = Some(error),
                 },
-                Event::PreferenceError(error) => {
-                    self.operations.expanded = true;
-                    self.activity.append_untagged(&error);
-                    self.preferences_error = Some(error);
-                }
+                Event::PreferencesSaved(state, result) => self.saved_preferences(state, result, cx),
                 Event::Connected(client) => {
                     self.updates.probe = self.updates.probe.wrapping_add(1);
                     self.updates.support = None;
@@ -1258,20 +1241,8 @@ impl Workbench {
                 self.inspect();
             }
         }
-        if self.preferences_dirty {
-            self.save_preferences();
-        }
-        if changed {
+        if self.operations.expire_notice(Instant::now()) || changed {
             cx.notify();
-        }
-    }
-
-    fn save_preferences(&mut self) {
-        if self.preferences_path.is_some() {
-            self.preferences_dirty = self
-                .preferences_sender
-                .try_send(self.preferences.clone())
-                .is_err();
         }
     }
 
@@ -1377,7 +1348,7 @@ impl Workbench {
             self.watch_log_request.invalidate();
         }
         let cancellation = Cancellation::default();
-        let id = self.operations.begin(operation, project.clone());
+        let id = self.begin_project_run(operation, project.clone());
         self.running = Some((operation, cancellation.clone()));
         self.activity.flush();
         self.activity.set_origin(Some(format!(

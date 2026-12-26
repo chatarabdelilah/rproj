@@ -135,6 +135,14 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
             window.render_frame(cx);
             let offset = view.read(cx).library.scroll.0.borrow().base_handle.offset();
             let guide_offset = view.read(cx).library.guide_scroll.offset();
+            let focus = view.read(cx).library.guide_focus.clone();
+            focus.focus(window, cx);
+            window.click("app-settings", cx);
+            assert_eq!(window.find("settings-back").focused(), Some(true));
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(focus.is_focused(window));
+            assert_eq!(view.read(cx).library.guide_scroll.offset(), guide_offset);
             window.click("catalog-related-Tool-scribe-studio", cx);
             assert_eq!(
                 view.read(cx).library.selected,
@@ -145,6 +153,8 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
                 offset,
                 "bookmark captured the scrolled list"
             );
+            window.click("app-settings", cx);
+            window.click("settings-back", cx);
             window.click("catalog-back", cx);
             (offset, guide_offset)
         })

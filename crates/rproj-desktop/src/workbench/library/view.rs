@@ -97,7 +97,7 @@ impl Workbench {
                     cx.stop_propagation();
                 }
             }))
-            .child(header)
+            .child(header.child(self.app_settings_entry(cx)))
             .child(
                 div()
                     .id("catalog-panes")

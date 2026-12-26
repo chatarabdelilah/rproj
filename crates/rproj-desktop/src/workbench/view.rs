@@ -180,7 +180,6 @@ impl Workbench {
                             }),
                     )
             });
-        let appearance = self.preferences.appearance;
         let short = window.viewport_size().height < px(680.);
         div()
             .id("workbench-sidebar")
@@ -195,7 +194,7 @@ impl Workbench {
             .px_3()
             .py_4()
             .gap_3()
-            .when(short, |v| v.py_2().gap_2())
+            .when(short, |v| v.py_2().gap_1())
             .child(
                 div()
                     .h_flex()
@@ -229,7 +228,7 @@ impl Workbench {
                             Button::new(item.title())
                                 .ghost()
                                 .w_full()
-                                .h(px(if short { 31. } else { 36. }))
+                                .h(px(if short { 28. } else { 36. }))
                                 .flex_none()
                                 .label(item.title())
                                 .icon(item.icon())
@@ -255,48 +254,10 @@ impl Workbench {
                     .child(self.catalog_entry(cx)),
             )
             .child(
-                div()
-                    .v_flex()
-                    .gap_1()
-                    .id("appearance")
-                    .role(Role::Group)
-                    .aria_label("Appearance")
-                    .when(!short, |v| {
-                        v.child(
-                            div()
-                                .text_sm()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("Appearance"),
-                        )
-                    })
-                    .child(
-                        div().h_flex().children(
-                            [Appearance::System, Appearance::Light, Appearance::Dark]
-                                .into_iter()
-                                .map(|choice| {
-                                    let label = match choice {
-                                        Appearance::System => "System",
-                                        Appearance::Light => "Light",
-                                        Appearance::Dark => "Dark",
-                                    };
-                                    Button::new(label)
-                                        .ghost()
-                                        .small()
-                                        .flex_1()
-                                        .px_1()
-                                        .label(label)
-                                        .selected(appearance == choice)
-                                        .toggled(appearance == choice)
-                                        .disabled(self.preferences_path.is_none())
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.preferences.appearance = choice;
-                                            apply_appearance(choice, window, cx);
-                                            this.save_preferences();
-                                            cx.notify();
-                                        }))
-                                }),
-                        ),
-                    ),
+                self.app_settings_entry(cx)
+                    .ghost()
+                    .w_full()
+                    .child(div().flex_1()),
             )
             .children({
                 #[cfg(windows)]
@@ -316,6 +277,35 @@ impl Workbench {
                 controls
             })
             .into_any_element()
+    }
+
+    fn with_activity(&mut self, content: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        if self.operations.expanded {
+            v_resizable("project-activity")
+                .with_state(&self.activity_panels)
+                .on_resize(
+                    cx.listener(|this, state: &Entity<resizable::ResizableState>, _, cx| {
+                        if let Some(height) = state.read(cx).sizes().get(1) {
+                            this.activity_height = *height;
+                        }
+                    }),
+                )
+                .child(
+                    resizable_panel()
+                        .size(px(400.))
+                        .size_range(px(140.)..px(2000.))
+                        .child(content),
+                )
+                .child(
+                    resizable_panel()
+                        .size(self.activity_height)
+                        .size_range(px(144.)..px(1000.))
+                        .child(self.render_activity(cx)),
+                )
+                .into_any_element()
+        } else {
+            content
+        }
     }
 
     fn render_activity(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -818,43 +808,33 @@ impl Render for Workbench {
             !matches!(section, Some(Section::Home | Section::Overview)) && self.project.is_some(),
             cx,
         );
-        let content = if self.operations.expanded {
-            v_resizable("project-activity")
-                .with_state(&self.activity_panels)
-                .on_resize(
-                    cx.listener(|this, state: &Entity<resizable::ResizableState>, _, cx| {
-                        if let Some(height) = state.read(cx).sizes().get(1) {
-                            this.activity_height = *height;
-                        }
-                    }),
-                )
-                .child(
-                    resizable_panel()
-                        .size(px(400.))
-                        .size_range(px(140.)..px(2000.))
-                        .child(content),
-                )
-                .child(
-                    resizable_panel()
-                        .size(self.activity_height)
-                        .size_range(px(144.)..px(1000.))
-                        .child(self.render_activity(cx)),
-                )
-                .into_any_element()
-        } else {
+        let settings = self.app_settings.return_focus.is_some();
+        let content = if settings {
             content
+        } else {
+            self.with_activity(content, cx)
         };
-        div()
-            .track_focus(&self.focus)
-            .size_full()
-            .v_flex()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+        let page = settings.then(|| {
+            let page = self.render_app_settings(compact, cx);
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(cx.theme().background)
+                .child(self.with_activity(page, cx))
+        });
+        let workspace = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            // Keep the original element tree laid out so GPUI retains keyed
+            // focus handles and scroll offsets without exposing its tab stops.
             .child(
                 div()
                     .h_flex()
                     .items_stretch()
-                    .flex_1()
+                    .size_full()
+                    .when(settings, |v| v.invisible())
                     .min_h_0()
                     .children(sidebar)
                     .child(
@@ -952,6 +932,21 @@ impl Render for Workbench {
                             .child(div().flex_1().min_h_0().child(content)),
                     ),
             )
+            .children(page)
+            .children(self.render_success_notice(window, cx));
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .v_flex()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.modifiers.control && event.keystroke.key == "," {
+                    this.open_settings_page(w, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(workspace)
             .when(
                 compact && (self.active_watch() || self.operations.latest.is_some()),
                 |v| v.child(self.render_activity_summary(cx)),
