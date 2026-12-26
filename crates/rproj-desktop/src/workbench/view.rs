@@ -183,6 +183,9 @@ impl Workbench {
         let short = window.viewport_size().height < px(680.);
         div()
             .id("workbench-sidebar")
+            .when(self.app_settings.return_focus.is_some(), |v| {
+                v.absolute().invisible()
+            })
             .min_h_0()
             .v_flex()
             .w(theme::sidebar_width(window))
@@ -809,32 +812,38 @@ impl Render for Workbench {
             cx,
         );
         let settings = self.app_settings.return_focus.is_some();
-        let content = if settings {
-            content
-        } else {
-            self.with_activity(content, cx)
-        };
-        let page = settings.then(|| {
-            let page = self.render_app_settings(compact, cx);
-            div()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .bg(cx.theme().background)
-                .child(self.with_activity(page, cx))
-        });
+        // Keep the workspace inside the same Activity panel at its original width.
+        // GPUI keys focus handles and scroll offsets by the full element path.
+        let content = div()
+            .relative()
+            .size_full()
+            .child(
+                div()
+                    .size_full()
+                    .when(settings, |v| v.invisible())
+                    .when(settings && !catalog, |v| v.pl(theme::sidebar_width(window)))
+                    .child(content),
+            )
+            .when(settings, |v| {
+                v.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .bg(cx.theme().background)
+                        .child(self.render_app_settings(compact, cx)),
+                )
+            });
+        let content = self.with_activity(content.into_any_element(), cx);
         let workspace = div()
             .relative()
             .flex_1()
             .min_h_0()
-            // Keep the original element tree laid out so GPUI retains keyed
-            // focus handles and scroll offsets without exposing its tab stops.
             .child(
                 div()
                     .h_flex()
                     .items_stretch()
                     .size_full()
-                    .when(settings, |v| v.invisible())
                     .min_h_0()
                     .children(sidebar)
                     .child(
@@ -843,7 +852,7 @@ impl Render for Workbench {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .when(!landing, |v| {
+                            .when(!landing && !settings, |v| {
                                 v.child(
                                     div()
                                         .v_flex()
@@ -902,7 +911,10 @@ impl Render for Workbench {
                             })
                             .children(
                                 [
-                                    ("preferences-error", self.preferences_error.as_ref()),
+                                    (
+                                        "preferences-error",
+                                        self.preferences_error.as_ref().filter(|_| !settings),
+                                    ),
                                     ("client-error", self.client_error.as_ref()),
                                     (
                                         "catalog-error",
@@ -932,7 +944,6 @@ impl Render for Workbench {
                             .child(div().flex_1().min_h_0().child(content)),
                     ),
             )
-            .children(page)
             .children(self.render_success_notice(window, cx));
         div()
             .track_focus(&self.focus)

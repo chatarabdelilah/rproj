@@ -731,6 +731,36 @@ fn custom_pin_does_not_inherit_actions_from_the_catalog_alias(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn settings_keeps_workspace_scroll_with_activity_open(cx: &mut TestAppContext) {
+    let (_project, handle, view) = fixture(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Checks;
+            this.operations.expanded = true;
+            this.workspace.test = true;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        let initial = w.find("test-details").bounds().top();
+        w.scroll(
+            "check-details",
+            gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-80.))),
+            cx,
+        );
+        w.render_frame(cx);
+        let scrolled = w.find("test-details").bounds().top();
+        assert!(scrolled < initial);
+        w.click("app-settings", cx);
+        assert!(w.find("activity-toolbar").visible());
+        w.click("settings-back", cx);
+        w.render_frame(cx);
+        assert_eq!(w.find("test-details").bounds().top(), scrolled);
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn collapsed_test_result_identifies_custom_arguments(cx: &mut TestAppContext) {
     let (_project, handle, view) = fixture(cx);
     cx.update_window(handle, |_, w, cx| {
