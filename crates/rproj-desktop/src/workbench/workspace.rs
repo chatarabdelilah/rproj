@@ -18,6 +18,10 @@ pub(super) struct State {
     pub(super) test: bool,
 }
 
+pub(super) fn package_key(package: &PackageDependency) -> String {
+    format!("{}:{}", package.realm.section(), package.alias)
+}
+
 fn columns(
     compact: bool,
     name: &str,
@@ -360,7 +364,7 @@ impl Workbench {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let key = format!("{}:{}", package.realm.section(), package.alias);
+        let key = package_key(package);
         let open = self.selected_package.as_ref() == Some(&key);
         let status = package_status(package);
         let version = package
@@ -422,6 +426,14 @@ impl Workbench {
             .role(Role::Group)
             .aria_label("Dependency details")
             .test_support()
+            .child(
+                div()
+                    .h_flex()
+                    .gap_4()
+                    .text_sm()
+                    .child(file_symbol::label("wally.toml", cx))
+                    .child(file_symbol::label("wally.lock", cx)),
+            )
             .child(pair(
                 "Declared",
                 format!("{} · {}", package.declaration, package.realm.section()),
@@ -445,6 +457,8 @@ impl Workbench {
                     .child(
                         Button::new("view-in-catalog")
                             .label("View in Catalog")
+                            .track_focus(&self.library.example_focus)
+                            .icon(IconName::BookOpen)
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 this.show_catalog(Some(id.clone()), w, cx)
                             })),

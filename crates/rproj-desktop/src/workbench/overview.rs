@@ -620,7 +620,7 @@ impl Workbench {
                             .h(px(32.))
                             .text_sm()
                             .text_color(muted)
-                            .child(Icon::new(IconName::FileText).small())
+                            .child(file_symbol::icon(&relative.to_string_lossy(), cx))
                             .child(display_path(relative))
                             .child(div().flex_1())
                             .child(

@@ -811,8 +811,9 @@ impl Render for Workbench {
                 body
             }
         };
-        let landing = section.is_some_and(|s| s != Section::Updates);
-        let sidebar = self.render_sidebar(window, section, cx);
+        let catalog = self.library.visible && !self.browser.visible && !self.source.visible;
+        let landing = catalog || section.is_some_and(|s| s != Section::Updates);
+        let sidebar = (!catalog).then(|| self.render_sidebar(window, section, cx));
         let watch = self.render_watch(
             !matches!(section, Some(Section::Home | Section::Overview)) && self.project.is_some(),
             cx,
@@ -855,7 +856,7 @@ impl Render for Workbench {
                     .items_stretch()
                     .flex_1()
                     .min_h_0()
-                    .child(sidebar)
+                    .children(sidebar)
                     .child(
                         div()
                             .v_flex()

@@ -145,6 +145,12 @@ fn settings_include_every_supported_value_and_destination_without_project_state(
 
 #[test]
 fn related_guides_follow_authoritative_edges_and_explicit_scribe_links() {
+    let wally = EntryId::new(Kind::Tool, "wally");
+    let manifest = EntryId::new(Kind::File, "wally.toml");
+    let promise = page(Kind::Package, "promise");
+    assert!(promise.related.contains(&wally));
+    assert!(promise.related.contains(&manifest));
+    assert!(guide(&wally).unwrap().related.contains(&manifest));
     let scribe = page(Kind::Package, "scribe");
     assert!(
         scribe

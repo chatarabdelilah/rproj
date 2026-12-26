@@ -2,7 +2,7 @@ use super::super::ui_tests::fixture;
 use super::super::{
     Cancellation, Event, Operation, OperationEvent, Section, WatchStatus, Workbench,
 };
-use super::{EntryId, HISTORY_LIMIT, Kind, browser, guide_markdown, literal};
+use super::{EntryId, HISTORY_LIMIT, Kind, browser, example_markdown, guide_markdown, literal};
 use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AnyWindowHandle, AppContext, Entity, TestAppContext, point, px, size};
 
@@ -123,9 +123,7 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
                     .query
                     .update(cx, |input, cx| input.replace_all("package", window, cx));
                 this.library.filter();
-                this.library
-                    .guide_scroll
-                    .set_offset(point(px(0.), px(-30.)));
+                this.library.guide_scroll.scroll_to_bottom();
                 this.library
                     .scroll
                     .0
@@ -136,6 +134,7 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
             });
             window.render_frame(cx);
             let offset = view.read(cx).library.scroll.0.borrow().base_handle.offset();
+            let guide_offset = view.read(cx).library.guide_scroll.offset();
             window.click("catalog-related-Tool-scribe-studio", cx);
             assert_eq!(
                 view.read(cx).library.selected,
@@ -147,7 +146,7 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
                 "bookmark captured the scrolled list"
             );
             window.click("catalog-back", cx);
-            offset
+            (offset, guide_offset)
         })
         .unwrap();
     cx.run_until_parked();
@@ -157,8 +156,8 @@ fn related_back_restores_filters_position_and_keyboard_focus(cx: &mut TestAppCon
         assert_eq!(library.selected, EntryId::new(Kind::Package, "scribe"));
         assert_eq!(library.scope, Some(Kind::Package));
         assert_eq!(library.query.read(cx).value().as_ref(), "package");
-        assert_eq!(library.guide_scroll.offset().y, px(-30.));
-        assert_eq!(library.scroll.0.borrow().base_handle.offset(), before);
+        assert_eq!(library.guide_scroll.offset(), before.1);
+        assert_eq!(library.scroll.0.borrow().base_handle.offset(), before.0);
         assert!(
             library.related_focus[&EntryId::new(Kind::Tool, "scribe-studio")].is_focused(window)
         );
@@ -199,6 +198,224 @@ fn history_is_bounded_and_sidebar_navigation_preserves_selection(cx: &mut TestAp
         window.click("catalog", cx);
         assert_eq!(view.read(cx).library.selected, selected);
         assert!(window.find("catalog-browser").visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn compact_reader_returns_to_matching_row_after_resize_and_related_guides(cx: &mut TestAppContext) {
+    let (_root, handle, view) = fixture(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    open(cx, handle, &view);
+    cx.update_window(handle, |_, w, cx| {
+        w.click("catalog-scope-Package", cx);
+        view.update(cx, |this, cx| {
+            this.library
+                .query
+                .update(cx, |input, cx| input.replace_all("EVAERA/pro", w, cx))
+        });
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert_eq!(view.read(cx).library.indices.len(), 1);
+        w.click("catalog-row-Package-promise", cx);
+        assert!(w.try_find("catalog-list").is_none());
+        assert!(w.find("catalog-guide").bounds().size.width > px(760.));
+        assert!(view.read(cx).library.guide_focus.is_focused(w));
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(1120.), px(780.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.find("catalog-list").visible());
+        w.click("catalog-related-Tool-wally", cx);
+        assert_eq!(
+            view.read(cx).library.selected,
+            EntryId::new(Kind::Tool, "wally")
+        );
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("catalog-list").is_none());
+        w.click("catalog-back", cx);
+        assert_eq!(
+            view.read(cx).library.selected,
+            EntryId::new(Kind::Package, "promise")
+        );
+        w.press("escape", cx);
+        w.render_frame(cx);
+        let lib = &view.read(cx).library;
+        assert!(lib.rows_focus.is_focused(w));
+        assert_eq!(lib.query.read(cx).value().as_ref(), "EVAERA/pro");
+        assert_eq!(lib.scope, Some(Kind::Package));
+        assert!(w.find("catalog-row-Package-promise").visible());
+        assert!(w.try_find("catalog-guide").is_none());
+        w.press("enter", cx);
+        assert_eq!(
+            view.read(cx).library.selected,
+            EntryId::new(Kind::Package, "promise")
+        );
+        w.click("catalog-back", cx);
+        w.click("catalog-scope-Tool", cx);
+        w.click("catalog-clear", cx);
+        let lib = &view.read(cx).library;
+        assert_eq!(lib.indices.len(), lib.entries.len());
+        assert_eq!(lib.query.read(cx).value().as_ref(), "");
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn package_return_keeps_realm_and_expires_on_project_change(cx: &mut TestAppContext) {
+    let (root, handle, view) = fixture(cx);
+    std::fs::write(root.path().join("wally.toml"),
+        "[dependencies]\nAsync = \"evaera/promise@4.0.0\"\n[server-dependencies]\nAsync = \"evaera/promise@4.0.0\"\n").unwrap();
+    let snapshot = rproj_core::inspect(root.path()).unwrap();
+    let key = "server-dependencies:Async";
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.snapshot = Some(snapshot);
+            this.section = Section::Dependencies;
+            cx.notify();
+        });
+        w.render_frame(cx);
+        w.click(key, cx);
+        w.click("view-in-catalog", cx);
+        w.click("catalog-related-Tool-wally", cx);
+        view.read(cx).library.guide_scroll.scroll_to_bottom();
+        w.render_frame(cx);
+        w.click("catalog-related-File-wally.toml", cx);
+        assert_eq!(
+            view.read(cx).library.selected,
+            EntryId::new(Kind::File, "wally.toml")
+        );
+        w.click("Dependencies", cx);
+        assert_eq!(view.read(cx).selected_package.as_deref(), Some(key));
+        assert!(w.find("package-detail").visible());
+        assert!(view.read(cx).library.example_focus.is_focused(w));
+        w.press("enter", cx);
+        w.click("catalog-related-Tool-wally", cx);
+        view.update(cx, |this, cx| {
+            let other = root
+                .path()
+                .join("sandbox")
+                .join(root.path().file_name().unwrap());
+            this.enter_project(other.clone());
+            assert!(this.library.history.is_empty());
+            assert!(this.library.origin.is_none());
+            this.leave_catalog(Section::Dependencies, w, cx);
+            assert_eq!(this.project.as_ref(), Some(&other));
+            assert!(this.selected_package.is_none());
+        });
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn wide_back_and_keyboard_share_the_same_selection_after_project_change(cx: &mut TestAppContext) {
+    let (root, handle, view) = fixture(cx);
+    open(cx, handle, &view);
+    cx.update_window(handle, |_, w, cx| {
+        let rows = view.read(cx).library.rows_focus.clone();
+        rows.focus(w, cx);
+        w.press("home", cx);
+        let first = view.read(cx).library.selected.clone();
+        w.click("catalog-copy-0", cx);
+        rows.focus(w, cx);
+        w.press("up", cx);
+        assert_eq!(w.find("catalog-copy-0").label(), Some("Copy requested"));
+        let second = view.read(cx).library.at(1).unwrap().id.clone();
+        w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
+        assert_eq!(view.read(cx).library.selected, second);
+        w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
+        view.update(cx, |this, _| {
+            this.enter_project(root.path().join("Another"))
+        });
+        w.click("catalog-back", cx);
+        assert!(view.read(cx).library.rows_focus.is_focused(w));
+        assert_eq!(view.read(cx).library.selected, first);
+        w.press("enter", cx);
+        assert_eq!(view.read(cx).library.selected, first);
+        assert!(view.read(cx).library.guide_focus.is_focused(w));
+        w.click(format!("catalog-row-{:?}-{}", second.kind, second.key), cx);
+        assert_eq!(view.read(cx).library.selected, second);
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        assert!(w.try_find("catalog-list").is_none());
+        w.click("catalog-back", cx);
+        assert!(w.find("catalog-list").visible());
+        assert!(view.read(cx).library.rows_focus.is_focused(w));
+        w.press("enter", cx);
+        let library = &view.read(cx).library;
+        assert!(library.guide_focus.is_focused(w));
+        assert_eq!(library.selected, library.at(0).unwrap().id);
+        assert_eq!(
+            library.title.read(cx).rendered_text().as_str().trim(),
+            library.at(0).unwrap().name
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn returning_to_a_shorter_list_reveals_the_keyboard_target(cx: &mut TestAppContext) {
+    for follow_another_result in [false, true] {
+        check_shorter_list(cx, follow_another_result);
+    }
+}
+
+fn check_shorter_list(cx: &mut TestAppContext, follow_another_result: bool) {
+    let (_root, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            this.show_catalog(Some(EntryId::new(Kind::Package, "promise")), w, cx)
+        });
+        w.render_frame(cx);
+        if follow_another_result {
+            w.click("catalog-row-Package-profilestore", cx);
+        } else {
+            w.click("catalog-row-Package-promise", cx);
+            assert!(view.read(cx).library.history.is_empty());
+        }
+    })
+    .unwrap();
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update_window(handle, |_, w, cx| {
+        w.render_frame(cx);
+        w.click("catalog-back", cx);
+        w.render_frame(cx);
+        assert!(w.find("catalog-row-Package-promise").visible());
+        w.press("enter", cx);
+        assert_eq!(
+            view.read(cx).library.selected,
+            EntryId::new(Kind::Package, "promise")
+        );
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn replacement_at_the_same_alias_is_not_expanded_on_return(cx: &mut TestAppContext) {
+    let (_root, handle, view) = fixture(cx);
+    cx.update_window(handle, |_, w, cx| {
+        view.update(cx, |this, cx| {
+            let package = &mut this.snapshot.as_mut().unwrap().packages[0];
+            package.package = Some("evaera/promise".into());
+            this.selected_package = Some(super::workspace::package_key(package));
+            this.show_catalog(Some(EntryId::new(Kind::Package, "promise")), w, cx);
+            this.snapshot.as_mut().unwrap().packages[0].package = Some("other/replacement".into());
+        });
+        w.render_frame(cx);
+        w.click("Dependencies", cx);
+        assert!(view.read(cx).selected_package.is_none());
+        assert!(w.try_find("package-detail").is_none());
     })
     .unwrap();
 }
@@ -292,7 +509,21 @@ fn complete_wrapped_selectable_guides_copy_exact_examples_and_open_exact_urls(
     cx.update(|cx| {
         view.update(cx, |this, cx| {
             let text = this.library.text.read(cx).rendered_text();
-            assert!(text.as_str().contains(&scribe.examples[0].code));
+            assert!(
+                this.library
+                    .description
+                    .read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains(&scribe.entry.description)
+            );
+            assert!(
+                this.library.examples[0]
+                    .read(cx)
+                    .rendered_text()
+                    .as_str()
+                    .contains(&scribe.examples[0].code)
+            );
             assert!(
                 text.as_str()
                     .contains(&scribe.sections.last().unwrap().text)
@@ -306,7 +537,7 @@ fn complete_wrapped_selectable_guides_copy_exact_examples_and_open_exact_urls(
         Some(scribe.links[0].url.as_str())
     );
     for (width, height, label) in [
-        (800., 580., "Stacked catalog panes"),
+        (800., 580., "Catalog results"),
         (1120., 780., "Adjacent catalog panes"),
     ] {
         cx.simulate_window_resize(handle, size(px(width), px(height)));
@@ -319,18 +550,17 @@ fn complete_wrapped_selectable_guides_copy_exact_examples_and_open_exact_urls(
                 window.render_frame(cx);
                 assert_eq!(window.find("catalog-panes").label(), Some(label));
                 let list = window.find("catalog-list").bounds();
-                let guide = window.find("catalog-guide").bounds();
                 if width == 800. {
-                    assert!(guide.top() >= list.bottom());
+                    assert!(window.try_find("catalog-guide").is_none());
+                    assert!(list.size.width > px(720.));
                 } else {
+                    let guide = window.find("catalog-guide").bounds();
                     assert!(guide.left() >= list.right());
                 }
             }
             assert_eq!(view.read(cx).library.selected, scribe.entry.id);
             assert!(
-                view.read(cx)
-                    .library
-                    .text
+                view.read(cx).library.examples[0]
                     .read(cx)
                     .rendered_text()
                     .as_str()
@@ -421,7 +651,13 @@ fn complete_guide_text_escapes_markup_and_does_not_truncate_examples() {
             assert!(text.contains(&literal(&section.text)));
         }
         for example in &guide.examples {
-            assert!(text.contains(&example.code));
+            let block = example_markdown(&example.code);
+            assert!(block.contains(&example.code));
+            let highlighted = super::luau::highlights(&example.code)
+                .into_iter()
+                .map(|(range, _)| &example.code[range])
+                .collect::<String>();
+            assert_eq!(highlighted, example.code);
         }
     }
 }

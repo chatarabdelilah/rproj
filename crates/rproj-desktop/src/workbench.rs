@@ -3,6 +3,7 @@ mod audit_tests;
 mod composition;
 mod creation;
 mod diff_view;
+mod file_symbol;
 mod library;
 mod operation;
 mod overview;
@@ -802,6 +803,7 @@ impl Workbench {
     }
 
     fn enter_project(&mut self, path: PathBuf) {
+        self.library.project_changed();
         self.creation.visible = false;
         self.switch_workspace(Section::Overview);
         self.details = overview::Details::default();
@@ -819,6 +821,7 @@ impl Workbench {
     }
 
     fn close_project(&mut self, cx: &mut Context<Self>) {
+        self.library.project_changed();
         self.switch_workspace(Section::Home);
         self.pending_switch = None;
         self.watch_log_request.invalidate();
