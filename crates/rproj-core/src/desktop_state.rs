@@ -16,11 +16,17 @@ pub enum Appearance {
     Dark,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DesktopState {
     pub schema_version: u32,
     pub appearance: Appearance,
+    #[serde(default = "notices_enabled")]
+    pub success_notices: bool,
     pub recent_projects: Vec<PathBuf>,
+}
+
+fn notices_enabled() -> bool {
+    true
 }
 
 impl Default for DesktopState {
@@ -28,6 +34,7 @@ impl Default for DesktopState {
         Self {
             schema_version: 1,
             appearance: Appearance::Dark,
+            success_notices: notices_enabled(),
             recent_projects: Vec::new(),
         }
     }
@@ -105,6 +112,7 @@ mod tests {
         let path = root.path().join("desktop.json");
         let mut state = DesktopState::load(&path).unwrap();
         assert_eq!(state.appearance, Appearance::Dark);
+        assert!(state.success_notices);
         assert!(!path.exists());
         state.remember(root.path()).unwrap();
         state.remember(root.path()).unwrap();
@@ -121,6 +129,24 @@ mod tests {
             "# machine setup stays unchanged"
         );
     }
+    #[test]
+    fn existing_profiles_enable_notices_until_explicitly_disabled() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("desktop.json");
+        fs::write(
+            &path,
+            r#"{"schema_version":1,"appearance":"system","recent_projects":["Orbit"]}"#,
+        )
+        .unwrap();
+        let mut state = DesktopState::load(&path).unwrap();
+        assert!(state.success_notices);
+        assert_eq!(state.appearance, Appearance::System);
+        assert_eq!(state.recent_projects, [PathBuf::from("Orbit")]);
+        state.success_notices = false;
+        state.save(&path).unwrap();
+        assert_eq!(DesktopState::load(&path).unwrap(), state);
+    }
+
     #[test]
     fn unreadable_and_malformed_preferences_never_fall_back_to_defaults() {
         let root = tempfile::tempdir().unwrap();

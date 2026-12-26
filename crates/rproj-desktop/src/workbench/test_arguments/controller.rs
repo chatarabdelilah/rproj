@@ -275,7 +275,7 @@ impl Workbench {
             return None;
         }
         let client = self.client.clone()?;
-        let id = self.operations.begin(operation, project);
+        let id = self.begin_project_run(operation, project);
         let token = Cancellation::default();
         self.running = Some((operation, token.clone()));
         self.pending_switch = None;

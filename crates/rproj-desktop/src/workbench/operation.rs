@@ -1,6 +1,7 @@
 use super::Operation;
 use rproj_core::operations::{OperationOutcome, WatchStatus};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RunStatus {
@@ -34,6 +35,7 @@ pub(super) struct Run {
     pub(super) id: u64,
     pub(super) operation: Operation,
     pub(super) project: PathBuf,
+    pub(super) project_name: Option<String>,
     pub(super) status: RunStatus,
 }
 impl Run {
@@ -56,6 +58,7 @@ pub(super) struct OperationPresentation {
     last_check: Option<Run>,
     last_test: Option<Run>,
     pub(super) expanded: bool,
+    pub(super) notice_until: Option<Instant>,
 }
 
 impl OperationPresentation {
@@ -78,11 +81,13 @@ impl OperationPresentation {
     }
 
     pub(super) fn begin(&mut self, operation: Operation, project: PathBuf) -> u64 {
+        self.notice_until = None;
         self.next_id = self.next_id.wrapping_add(1);
         self.latest = Some(Run {
             id: self.next_id,
             operation,
             project,
+            project_name: None,
             status: RunStatus::Running,
         });
         self.next_id
@@ -146,12 +151,25 @@ impl OperationPresentation {
         }
         let run = self.latest.as_mut().unwrap();
         run.status = status;
+        if !self.expanded
+            && run.status == RunStatus::Succeeded
+            && matches!(
+                run.operation,
+                Operation::Check | Operation::Test | Operation::CustomTest
+            )
+        {
+            self.notice_until = Some(Instant::now() + Duration::from_secs(5));
+        }
         match run.operation {
             Operation::Check => self.last_check = Some(run.clone()),
             Operation::Test | Operation::CustomTest => self.last_test = Some(run.clone()),
             _ => {}
         }
         true
+    }
+
+    pub(super) fn expire_notice(&mut self, now: Instant) -> bool {
+        self.notice_until.take_if(|until| *until <= now).is_some()
     }
 
     pub(super) fn summary(&self) -> String {
@@ -249,6 +267,28 @@ mod tests {
     }
 
     #[test]
+    fn only_a_current_success_can_show_a_notice_for_five_seconds() {
+        let mut state = OperationPresentation::default();
+        let start = Instant::now();
+        let first = state.begin(Operation::Check, "Live/Orbit".into());
+        state.finish(first, &Ok(OperationOutcome::Succeeded));
+        let end = state.notice_until.unwrap();
+        assert!(end >= start + Duration::from_secs(5));
+        assert!(end <= Instant::now() + Duration::from_secs(5));
+        let second = state.begin(Operation::CustomTest, "Sandbox/Orbit".into());
+        assert!(state.notice_until.is_none());
+        assert!(!state.finish(first, &Ok(OperationOutcome::Succeeded)));
+        state.finish(second, &Ok(OperationOutcome::Succeeded));
+        assert!(!state.expire_notice(end - Duration::from_millis(1)));
+        assert!(state.expire_notice(state.notice_until.unwrap()));
+        assert!(!state.finish(second, &Ok(OperationOutcome::Succeeded)));
+        assert!(state.notice_until.is_none());
+        let load = state.begin(Operation::LoadTestContext, "Sandbox/Orbit".into());
+        state.finish(load, &Ok(OperationOutcome::Succeeded));
+        assert!(state.notice_until.is_none());
+    }
+
+    #[test]
     fn studio_guidance_and_success_respect_panel_choice_and_result_owner() {
         let mut state = OperationPresentation::default();
         let live = Path::new("Live/Orbit");
@@ -257,6 +297,7 @@ mod tests {
         let code = i32::from(rproj_core::operations::STUDIO_GUIDANCE_EXIT);
         state.finish(id, &Ok(OperationOutcome::Failed { code: Some(code) }));
         assert!(!state.expanded);
+        assert!(state.notice_until.is_none());
         assert!(state.compact_summary().contains("No tests ran"));
         assert!(state.compact_summary().contains("Live"));
         assert!(state.check_result(sandbox, true).is_none());
@@ -265,6 +306,7 @@ mod tests {
         assert!(state.expanded);
         state.finish(id, &Ok(OperationOutcome::Succeeded));
         assert!(state.expanded);
+        assert!(state.notice_until.is_none());
         assert_eq!(
             state.check_result(live, true).unwrap().status,
             RunStatus::StudioGuidance
@@ -285,6 +327,7 @@ mod tests {
         assert!(state.accepts(id));
         state.expanded = false;
         assert!(state.finish(id, &Ok(OperationOutcome::Cancelled)));
+        assert!(state.notice_until.is_none());
         assert_eq!(state.latest.as_ref().unwrap().status, RunStatus::Cancelled);
         assert!(!state.expanded);
         state.begin(Operation::StopWatch, PathBuf::from("project"));

@@ -210,10 +210,14 @@ fn setup_long_root_and_controls_fit_with_activity_in_both_themes(cx: &mut TestAp
             cx.notify();
         })
     });
-    for theme in ["Light", "Dark"] {
+    use crate::workbench::{Appearance, Theme, apply_appearance};
+    for (theme, name) in [
+        (Appearance::Light, "rproj Light"),
+        (Appearance::Dark, "rproj Dark"),
+    ] {
         cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.click(theme, cx);
+            apply_appearance(theme, window, cx);
+            assert_eq!(Theme::global(cx).theme_name().as_ref(), name);
             window.render_frame(cx);
             let root = window.find("setup-root");
             assert!(root.visible());

@@ -417,6 +417,10 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.app_settings.saving {
+            self.app_settings.close_pending = true;
+            return false;
+        }
         if self.teardown_uncertain() {
             self.operations.expanded = true;
             cx.notify();

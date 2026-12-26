@@ -174,7 +174,14 @@ Projects lists recognized folders directly beneath the configured projects root,
 
 Run `rproj app` to open **Home**. Choose **New Project**, **Open Project** or a recent
 folder. Use `rproj app <path>` to open a project directly. Desktop starts in Dark
-when `desktop.json` is absent. Choose System to follow Windows or select Light or Dark.
+when `desktop.json` is absent. Open **Settings** from Home, the workspace or Catalog.
+Choose System to follow Windows or select Light or Dark. Desktop saves changes
+automatically. Use **Retry** if a change could not be saved. Project tool changes
+still need review and confirmation in **Tools**.
+
+With Activity collapsed, successful checks and tests show a five-second notice.
+Choose **View Activity** to see the output or dismiss the notice. You can turn
+success notices off in **Settings**. Failures still open Activity.
 
 **Overview** shows project counts, diagnostics and configuration files. Run Check,
 Test or Watch only for projects you trust. Open **Project actions** (the three dots)
