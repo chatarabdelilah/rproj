@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RunStatus {
     Running,
+    Saving,
     Cancelling,
     StoppingAfterItem,
     Stopped,
@@ -19,6 +20,7 @@ impl RunStatus {
     pub(super) fn label(&self) -> &str {
         match self {
             Self::Running => "Running",
+            Self::Saving => "Saving place…",
             Self::Cancelling => "Cancellation requested…",
             Self::StoppingAfterItem => "Stopping after active item…",
             Self::Stopped => "Stopped",
@@ -37,6 +39,7 @@ pub(super) struct Run {
     pub(super) project: PathBuf,
     pub(super) project_name: Option<String>,
     pub(super) status: RunStatus,
+    pub(super) saved: Option<rproj_core::build::SavedPlace>,
 }
 impl Run {
     pub(super) fn origin(&self) -> String {
@@ -89,6 +92,7 @@ impl OperationPresentation {
             project,
             project_name: None,
             status: RunStatus::Running,
+            saved: None,
         });
         self.next_id
     }
@@ -98,7 +102,10 @@ impl OperationPresentation {
             run.id == id
                 && matches!(
                     run.status,
-                    RunStatus::Running | RunStatus::Cancelling | RunStatus::StoppingAfterItem
+                    RunStatus::Running
+                        | RunStatus::Saving
+                        | RunStatus::Cancelling
+                        | RunStatus::StoppingAfterItem
                 )
         })
     }
@@ -124,16 +131,22 @@ impl OperationPresentation {
         if !self.accepts(id) {
             return false;
         }
+        let run = self.latest.as_ref().unwrap();
         let status = match result {
+            Ok(OperationOutcome::Succeeded)
+                if matches!(run.operation, Operation::Build(_)) && run.saved.is_none() =>
+            {
+                RunStatus::Failed("Build did not confirm a saved place. Inspect the build folder before retrying.".into())
+            }
             Ok(OperationOutcome::Succeeded) => RunStatus::Succeeded,
             Ok(OperationOutcome::Cancelled)
-                if self.latest.as_ref().unwrap().operation == Operation::ApplySetup =>
+                if run.operation == Operation::ApplySetup =>
             {
                 RunStatus::Stopped
             }
             Ok(OperationOutcome::Cancelled) => RunStatus::Cancelled,
             Ok(OperationOutcome::Failed { code: Some(code) })
-                if self.latest.as_ref().unwrap().operation == Operation::Test
+                if run.operation == Operation::Test
                     && *code == i32::from(rproj_core::operations::STUDIO_GUIDANCE_EXIT) =>
             {
                 RunStatus::StudioGuidance
@@ -144,6 +157,7 @@ impl OperationPresentation {
             Ok(OperationOutcome::Failed { code: None }) => {
                 RunStatus::Failed("Failed (no exit code)".into())
             }
+            Err(error) if matches!(run.operation, Operation::Build(_)) => RunStatus::Failed(error.clone()),
             Err(error) => RunStatus::Failed(format!("Could not complete operation: {error}")),
         };
         if matches!(status, RunStatus::Failed(_)) {
@@ -155,7 +169,7 @@ impl OperationPresentation {
             && run.status == RunStatus::Succeeded
             && matches!(
                 run.operation,
-                Operation::Check | Operation::Test | Operation::CustomTest
+                Operation::Check | Operation::Test | Operation::CustomTest | Operation::Build(_)
             )
         {
             self.notice_until = Some(Instant::now() + Duration::from_secs(5));

@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod audit_tests;
+mod build;
 mod composition;
 mod creation;
 mod diff_view;
@@ -63,6 +64,7 @@ enum Operation {
     StopWatch,
     SwitchWatch,
     Check,
+    Build(rproj_core::build::Format),
     Test,
     CustomTest,
     LoadTestContext,
@@ -108,6 +110,7 @@ impl Operation {
         matches!(
             self,
             Self::Check
+                | Self::Build(_)
                 | Self::Test
                 | Self::CustomTest
                 | Self::LoadTestContext
@@ -127,6 +130,7 @@ impl Operation {
             Self::StopWatch => WorkerOperation::StopWatch,
             Self::SwitchWatch => WorkerOperation::SwitchWatch,
             Self::Check => WorkerOperation::Check,
+            Self::Build(format) => WorkerOperation::Build(format),
             Self::Test => WorkerOperation::Test,
             Self::PrepareCreation
             | Self::CustomTest
@@ -309,6 +313,8 @@ enum Event {
     Inspected(u64, Box<Result<Inspection, String>>),
     Status(Result<WatchStatus, String>),
     Progress(u64, OperationEvent),
+    Unconfirmed(u64),
+    RevealFailed(u64, PathBuf, String),
     Complete(u64, Result<OperationOutcome, String>),
     WatchLogs(u64, Result<String, String>),
     CreationContext(
@@ -558,6 +564,8 @@ pub struct Workbench {
     querying_status: bool,
     watch_log_request: WatchLogRequest,
     running: Option<(Operation, Cancellation)>,
+    worker_uncertain: bool,
+    build_review: Option<(u64, SyncSender<()>)>,
     operations: OperationPresentation,
     notice: notice::Focus,
     pending_switch: Option<WatchSwitch>,
@@ -720,6 +728,8 @@ impl Workbench {
             querying_status: false,
             watch_log_request: WatchLogRequest::default(),
             running: None,
+            worker_uncertain: false,
+            build_review: None,
             operations: OperationPresentation::default(),
             notice: notice::Focus::new(cx),
             pending_switch: None,
@@ -794,6 +804,7 @@ impl Workbench {
     }
 
     fn enter_project(&mut self, path: PathBuf) {
+        self.build_review = None;
         self.library.project_changed();
         self.creation.visible = false;
         self.switch_workspace(Section::Overview);
@@ -812,6 +823,7 @@ impl Workbench {
     }
 
     fn close_project(&mut self, cx: &mut Context<Self>) {
+        self.build_review = None;
         self.library.project_changed();
         self.switch_workspace(Section::Home);
         self.pending_switch = None;
@@ -1183,7 +1195,29 @@ impl Workbench {
                         .set_origin(self.operations.latest.as_ref().map(|run| run.origin()));
                     self.activity.append_stream(stderr, &text);
                 }
+                Event::Progress(id, progress) if self.operations.accepts(id) => {
+                    self.build_progress(id, progress, cx);
+                }
                 Event::Progress(_, _) => continue,
+                Event::Unconfirmed(id) => {
+                    if self.operations.accepts(id) {
+                        self.worker_uncertain = true;
+                    }
+                }
+                Event::RevealFailed(id, path, error) => {
+                    if self
+                        .operations
+                        .latest
+                        .as_ref()
+                        .is_some_and(|run| run.id == id)
+                    {
+                        self.activity.append_untagged(&format!(
+                            "Explorer could not show the place. {error}\nCheck the saved path and try again.\n\"{}\"",
+                            path.display()
+                        ));
+                        self.show_build_error(cx);
+                    }
+                }
                 Event::Complete(id, result) => {
                     if !self.operations.finish(id, &result) {
                         continue;
@@ -1193,6 +1227,7 @@ impl Workbench {
                         .set_origin(self.operations.latest.as_ref().map(|run| run.origin()));
                     self.activity.flush();
                     self.activity.append(&self.operations.summary());
+                    self.finish_build(cx);
                     self.activity.set_origin(None);
                     self.poll_status();
                     if !self.inspecting {
@@ -1337,6 +1372,11 @@ impl Workbench {
     }
 
     fn start_for(&mut self, operation: Operation, project: PathBuf, cx: &mut Context<Self>) {
+        if matches!(operation, Operation::Build(_))
+            && (self.build_blocker().is_some() || self.project.as_ref() != Some(&project))
+        {
+            return;
+        }
         if operation == Operation::Test {
             self.start_default_test(project, cx);
             return;
@@ -1369,11 +1409,27 @@ impl Workbench {
         std::thread::spawn(move || {
             let result = client
                 .run(worker_operation, &project, &cancellation, move |event| {
-                    if progress.try_send(Event::Progress(id, event)).is_err() {
+                    // Keep the worker's consent, cutoff and outcome messages even
+                    // when streamed output fills the queue.
+                    if matches!(
+                        event,
+                        OperationEvent::ReviewBuild { .. }
+                            | OperationEvent::Saving
+                            | OperationEvent::Saved(_)
+                    ) || (matches!(operation, Operation::Build(_))
+                        && matches!(event, OperationEvent::Output { stderr: true, .. }))
+                    {
+                        let _ = progress.send(Event::Progress(id, event));
+                    } else if progress.try_send(Event::Progress(id, event)).is_err() {
                         dropped.fetch_add(1, Ordering::Relaxed);
                     }
                 })
-                .map_err(|error| format!("{error:#}"));
+                .map_err(|error| {
+                    if rproj_core::operations::owned_teardown_unconfirmed(&error) {
+                        let _ = sender.send(Event::Unconfirmed(id));
+                    }
+                    format!("{error:#}")
+                });
             let _ = sender.send(Event::Complete(id, result));
         });
         cx.notify();
@@ -1386,6 +1442,8 @@ fn operation_label(operation: Operation) -> &'static str {
         Operation::StopWatch => "Stopping Watch",
         Operation::SwitchWatch => "Switching Watch",
         Operation::Check => "Running checks",
+        Operation::Build(rproj_core::build::Format::Rbxl) => "Build",
+        Operation::Build(rproj_core::build::Format::Rbxlx) => "Build XML",
         Operation::Test => "Running tests",
         Operation::CustomTest => "Running tests with arguments",
         Operation::LoadTestContext => "Reading test context",

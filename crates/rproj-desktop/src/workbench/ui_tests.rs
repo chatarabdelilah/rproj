@@ -1056,6 +1056,106 @@ fn activity_resize_height_survives_collapse_reopen(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn build_activity_needs_a_confirmed_save_and_keeps_its_owner(cx: &mut TestAppContext) {
+    use rproj_core::build::{Format, SavedPlace};
+    let (_project, handle, view) = fixture(cx);
+    let build = Operation::Build(Format::Rbxlx);
+    let (id, path) = cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Overview;
+            let project = this.project.clone().unwrap();
+            let path = project.join("build/Game.rbxlx");
+            let id = this.begin_project_run(build, project);
+            this.running = Some((build, Cancellation::default()));
+            this.sender
+                .send(Event::Progress(
+                    id,
+                    OperationEvent::Output {
+                        stderr: false,
+                        text: "Saved place from Rojo\n".into(),
+                    },
+                ))
+                .unwrap();
+            this.drain(cx);
+            assert!(this.reveal_button(cx).is_none());
+            assert!(!this.operations.expanded);
+            (id, path)
+        })
+    });
+    for (width, height) in [(1120., 780.), (800., 580.)] {
+        cx.simulate_window_resize(handle, size(px(width), px(height)));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let main = window.find("build-place");
+            let options = window.find("popup");
+            assert_eq!(options.label(), Some("Build options"));
+            assert!(main.visible() && options.visible());
+            assert_eq!(main.bounds().size.height, options.bounds().size.height);
+            assert!(window.find("cancel-operation").visible());
+        })
+        .unwrap();
+    }
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.sender
+                .send(Event::Progress(id, OperationEvent::Saving))
+                .unwrap();
+            this.drain(cx);
+        })
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("cancel-operation", cx);
+        view.update(cx, |this, _| {
+            assert!(!this.running.as_ref().unwrap().1.is_cancelled());
+        });
+    })
+    .unwrap();
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.enter_project(std::path::PathBuf::from("other"));
+            this.sender
+                .send(Event::Progress(
+                    id,
+                    OperationEvent::Saved(SavedPlace {
+                        path: path.clone(),
+                        warning: Some("Consent required next time.".into()),
+                    }),
+                ))
+                .unwrap();
+            this.sender
+                .send(Event::Complete(id, Ok(OperationOutcome::Succeeded)))
+                .unwrap();
+            this.drain(cx);
+            assert!(this.reveal_button(cx).is_none());
+            assert!(!this.operations.expanded);
+            assert!(
+                this.activity
+                    .displayed()
+                    .any(|line| line.contains(&path.display().to_string()))
+            );
+            assert!(
+                this.activity
+                    .displayed()
+                    .any(|line| line.contains("Consent required"))
+            );
+            this.project = Some(this.operations.latest.as_ref().unwrap().project.clone());
+            assert!(this.reveal_button(cx).is_some());
+            let next = this.begin_project_run(build, this.project.clone().unwrap());
+            this.sender
+                .send(Event::Progress(id, OperationEvent::Saving))
+                .unwrap();
+            this.sender
+                .send(Event::Complete(next, Ok(OperationOutcome::Succeeded)))
+                .unwrap();
+            this.drain(cx);
+            assert!(this.operations.expanded);
+            assert!(this.reveal_button(cx).is_none());
+        })
+    });
+}
+
+#[gpui_kit::test]
 fn activity_tracks_origin_collapse_filter_cancel_and_late_events(cx: &mut TestAppContext) {
     let (project, handle, view) = fixture(cx);
     let origin = project.path().join("origin");

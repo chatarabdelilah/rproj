@@ -446,12 +446,18 @@ impl Workbench {
         let controls = div()
             .v_flex()
             .gap_2()
-            .child(actions.child(self.watch_button(height, cx)))
+            .child(
+                actions
+                    .child(self.watch_button(height, cx))
+                    .child(self.build_button(height, compact, cx)),
+            )
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Run only trusted projects. Watch stays active after Desktop closes."),
+                    .child(self.build_blocker().unwrap_or(
+                        "Run only trusted projects. Watch stays active after Desktop closes.",
+                    )),
             )
             .children(reasons.into_iter().map(|(reason, names)| {
                 div()
