@@ -48,6 +48,8 @@ pub fn run(key: Option<&str>) -> Result<()> {
 }
 
 fn configure_tool(project_dir: &Path, tool: &'static ConfigurableTool) -> Result<()> {
+    #[cfg(windows)]
+    let _serve = super::serve::guard(project_dir, rproj_core::serve::Operation::Configure)?;
     println!(
         "\n{} - {}\n{}\n",
         tool.display_name, tool.summary, tool.docs_url

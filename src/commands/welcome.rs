@@ -47,6 +47,11 @@ const COMMANDS: &[(&str, &str, &[&str])] = &[
         &["Resume the dev loop: install what's missing, watch the sourcemap"],
     ),
     (
+        "🔌",
+        "rproj serve",
+        &["Serve a local Rojo project until Ctrl+C (Windows)"],
+    ),
+    (
         "📦",
         "rproj build",
         &["Build a place from default.project.json with Rojo"],
@@ -145,6 +150,7 @@ mod tests {
             "configure",
             "upgrade",
             "watch",
+            "serve",
             "build",
             "test",
             "copy",

@@ -86,6 +86,27 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<WatchCommand>,
     },
+    /// Serve a saved Rojo project on 127.0.0.1 in this terminal (Windows)
+    ///
+    /// Start one session per Windows user. Restore missing tools and packages
+    /// separately. Open the Rojo plugin in Studio and connect to the displayed
+    /// address and port. Press Ctrl+C here to stop. External servers stay running.
+    ///
+    /// Rojo output streams even without --verbose. Serve uses Windows netstat
+    /// to verify the listener. It overrides any network address for this session
+    /// and leaves the saved file unchanged.
+    #[command(
+        help_template = "{about-with-newline}\n[Usage] {usage}\n\n{all-args}{after-help}",
+        after_help = "Examples\n  rproj serve\n  rproj serve --project \"Lobby Room.project.json\" --port 34873"
+    )]
+    Serve {
+        /// Saved project file. Defaults to default.project.json in the current folder.
+        #[arg(long, value_name = "FILE")]
+        project: Option<std::path::PathBuf>,
+        /// Port for this session. Defaults to the project's servePort or 34872.
+        #[arg(long)]
+        port: Option<std::num::NonZeroU16>,
+    },
     /// Build a place from the current folder's default.project.json with Rojo on Windows
     ///
     /// The default is build/<project name>.rbxl. A missing or unsafe name uses

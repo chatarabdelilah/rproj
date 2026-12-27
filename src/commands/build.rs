@@ -10,7 +10,7 @@ use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use rproj_core::build::{Consent, Control, Format, PROJECT_FILE, Request, SavedPlace};
 
 mod files;
-mod paths;
+pub(super) mod paths;
 mod worker;
 pub(crate) use worker::worker;
 #[cfg(test)]
@@ -94,6 +94,7 @@ fn execute(
         );
     }
     let path = paths::destination(root, &destination.path, &document["tree"])?;
+    let _serve = super::serve::build_guard(&paths::resolved(&path)?)?;
     let _parents = paths::directories(path.parent().context("Choose an output folder.")?, true)?;
     let target = files::Target::claim(root, path, request.consent, records, desktop)?;
     check(control)?;

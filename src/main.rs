@@ -124,6 +124,7 @@ fn log_command(cli: &Cli) {
         Some(Command::Configure { key }) => format!("configure key={key:?}"),
         Some(Command::Upgrade { yes }) => format!("upgrade yes={yes}"),
         Some(Command::Watch { .. }) => "watch".into(),
+        Some(Command::Serve { .. }) => "serve".into(),
         Some(Command::Build { .. }) => "build".into(),
         Some(Command::Test { args }) => format!(
             "test; {} passthrough arguments (values omitted)",
@@ -160,6 +161,10 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             Some(cli::WatchCommand::Logs) => background_watch::show_logs(),
             Some(cli::WatchCommand::Stop) => background_watch::stop(),
         },
+        #[cfg(windows)]
+        Some(Command::Serve { project, port }) => commands::serve::run(project, port),
+        #[cfg(not(windows))]
+        Some(Command::Serve { .. }) => anyhow::bail!("Rojo Serve requires Windows."),
         #[cfg(windows)]
         Some(Command::Build {
             output,

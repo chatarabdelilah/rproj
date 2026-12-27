@@ -10,7 +10,8 @@ pub fn run() -> Result<()> {
 }
 
 pub(super) fn run_in(project_dir: &std::path::Path) -> Result<()> {
-    let _guard = crate::background_watch::mutation_guard(Some(project_dir), false)?;
+    #[cfg(windows)]
+    let _guard = crate::background_watch::windows::foreground_watch_guard(project_dir)?;
     let project_file = prepare_in(project_dir)?;
     println!("\nWatching for changes - press Ctrl+C to stop.");
     if project_file == "default.project.json" {
@@ -34,6 +35,18 @@ pub(crate) fn prepare_in(project_dir: &std::path::Path) -> Result<&'static str> 
         project.as_ref().and_then(|graph| graph.test_runner()) == Some(TestRunner::JestRoblox);
     validate_jest_project(project.as_ref(), project_dir.join("wally.toml").exists())?;
     println!("{}", package_summary(project_dir)?);
+
+    #[cfg(windows)]
+    let access = super::serve::Access::new(project_dir)?;
+    #[cfg(windows)]
+    if access.serving() {
+        super::serve::prepared(project_dir, project.as_ref(), false)?;
+        return Ok(if jest {
+            jest::PROJECT_FILE
+        } else {
+            "default.project.json"
+        });
+    }
 
     // Same idempotent steps whether this is a fresh `git clone` (tools/packages
     // not yet installed locally) or a project already being worked on - both

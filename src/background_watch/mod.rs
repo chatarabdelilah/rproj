@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 #[cfg(all(windows, test))]
 pub(crate) use windows::tests::with_watching_fixture;
 #[cfg(windows)]

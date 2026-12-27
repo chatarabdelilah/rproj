@@ -80,6 +80,18 @@ fn run_project(
         bail!(StudioGuidance);
     }
 
+    #[cfg(windows)]
+    let access = super::serve::Access::new(project_dir)?;
+    #[cfg(windows)]
+    if access.serving() {
+        super::serve::prepared(project_dir, Some(project), true)?;
+        if runner == TestRunner::JestRoblox && uses_studio_cli(arguments, project.jest_backend()) {
+            ensure_jest_runtime()?;
+        }
+        let (program, args) = invocation(runner, arguments);
+        return run_runner(program, &args, project_dir);
+    }
+
     if project_dir.join("rokit.toml").exists() {
         toolchain::sync_installed_tools(project_dir)?;
     }

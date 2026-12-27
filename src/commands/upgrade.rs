@@ -378,6 +378,8 @@ fn stable_version(version: &str) -> Option<[u64; 3]> {
 
 pub fn run(assume_yes: bool) -> Result<()> {
     let project_dir = std::env::current_dir().context("failed to read current directory")?;
+    #[cfg(windows)]
+    let _serve = super::serve::guard(&project_dir, rproj_core::serve::Operation::Configure)?;
     run_in(&project_dir, assume_yes)
 }
 

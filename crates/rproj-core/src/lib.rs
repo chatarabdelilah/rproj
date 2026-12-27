@@ -19,6 +19,7 @@ pub mod release_http;
 pub mod saved_setups;
 #[cfg(windows)]
 pub mod self_update;
+pub mod serve;
 pub mod source_copy;
 #[doc(hidden)]
 pub mod test_execution;

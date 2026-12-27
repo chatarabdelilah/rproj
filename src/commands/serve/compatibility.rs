@@ -1,0 +1,163 @@
+//! The owner lock excludes a second session. A shorter project gate closes
+//! the race between starting Serve and checking a conflicting operation.
+//! Only the live owner holds the delete-on-close list of synced paths.
+use std::{
+    fs::{self, File, OpenOptions},
+    io::ErrorKind,
+    os::windows::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+use rproj_core::serve::{Operation, check_operation};
+
+use crate::background_watch::windows::{open_lock, private_directory};
+
+fn storage() -> Result<PathBuf> {
+    #[cfg(test)]
+    let path = {
+        thread_local! { static TEMP: tempfile::TempDir = tempfile::tempdir().unwrap(); }
+        std::env::var_os("RPROJ_TEST_SERVE_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| TEMP.with(|dir| dir.path().to_owned()))
+            .join("serve")
+    };
+    #[cfg(not(test))]
+    let path = crate::config::GlobalConfig::dirs()?
+        .data_local_dir()
+        .join("serve");
+    private_directory(&path)?;
+    Ok(path)
+}
+
+pub(super) fn owner() -> Result<File> {
+    let owner = open_lock(&storage()?, "owner.lock")?;
+    owner.try_lock().context("Another rproj Serve session is active or starting. Press Ctrl+C in its original terminal before starting another.")?;
+    Ok(owner)
+}
+
+pub(super) struct Gate {
+    lock: File,
+    live: PathBuf,
+}
+
+impl Gate {
+    fn open(root: &Path) -> Result<Self> {
+        let dir = storage()?;
+        let identity = crate::path_identity::identity(&root.canonicalize()?, true)?
+            .context("Check the project folder and retry.")?;
+        let id = blake3::hash(identity.as_bytes()).to_hex();
+        Ok(Self {
+            lock: open_lock(&dir, &format!("{id}.lock"))?,
+            live: dir.join(format!("{id}.active")),
+        })
+    }
+
+    pub(super) fn start(root: &Path) -> Result<Self> {
+        let gate = Self::open(root)?;
+        gate.lock.try_lock().context("Wait for this project's build or dependency and configuration changes to finish before starting Serve.")?;
+        Ok(gate)
+    }
+
+    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<File> {
+        let dir = storage()?;
+        let _gate = outputs(&dir)?;
+        for file in reservations(&dir, "output")? {
+            let output: PathBuf = serde_json::from_reader(file)?;
+            anyhow::ensure!(
+                !mounts.iter().any(|m| rproj_core::serve::synced(&output, m)),
+                "Wait for Build to finish writing inside this project's synced paths."
+            );
+        }
+        let file = reserve(&self.live)?;
+        serde_json::to_writer(&file, &(project, mounts))?;
+        Ok(file)
+    }
+}
+
+// Build can target another project's sources. Serialize only the exchange of
+// reservations so unrelated builds and Serve can continue concurrently.
+fn outputs(dir: &Path) -> Result<File> {
+    let gate = open_lock(dir, "outputs.lock")?;
+    gate.try_lock()
+        .context("Serve or Build is checking the output paths. Retry in one second.")?;
+    Ok(gate)
+}
+
+fn reserve(path: &Path) -> Result<File> {
+    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(1)
+        .custom_flags(DELETE_ON_CLOSE)
+        .open(path)
+        .context("Cannot reserve this path. Check local storage and retry.")
+}
+
+fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == extension) {
+            match File::open(path) {
+                Ok(file) => files.push(file),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) fn build_guard(output: &Path) -> Result<Vec<File>> {
+    let dir = storage()?;
+    let _gate = outputs(&dir)?;
+    let mut pins = Vec::new();
+    for file in reservations(&dir, "active")? {
+        let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
+        check_operation(&mounts, Operation::Build(output))?;
+        // A saved edit can change the mapping while Rojo is watching.
+        let root = project.parent().context("Missing Serve project folder.")?;
+        let (source, doc) = super::paths::document(&project)?;
+        let current = super::paths::mounts(root, &doc["tree"])?;
+        check_operation(&current, Operation::Build(output))?;
+        // Keep the checked mapping stable through staging and publication.
+        pins.push(source);
+    }
+    let file = reserve(&dir.join(format!("{}.output", std::process::id())))?;
+    serde_json::to_writer(&file, output)?;
+    pins.push(file);
+    Ok(pins)
+}
+
+pub(crate) struct Access {
+    _gate: Gate,
+    active: bool,
+}
+
+impl Access {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        let gate = Gate::open(root)?;
+        gate.lock
+            .try_lock_shared()
+            .context("Serve is starting for this project. Wait for startup and retry.")?;
+        let active = gate.live.try_exists()?;
+        Ok(Self {
+            _gate: gate,
+            active,
+        })
+    }
+
+    pub(crate) fn serving(&self) -> bool {
+        self.active
+    }
+}
+
+pub(crate) fn guard(root: &Path, operation: Operation<'_>) -> Result<Access> {
+    let access = Access::new(root)?;
+    if access.serving() {
+        check_operation(&[], operation)?;
+    }
+    Ok(access)
+}

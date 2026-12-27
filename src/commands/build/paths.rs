@@ -52,24 +52,34 @@ pub(super) fn project(root: &Path) -> Result<(File, Value)> {
         identity(&path, false)?.is_some(),
         "Run Build in a project containing \"default.project.json\"."
     );
+    document(&path)
+}
+
+pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
     let mut file = OpenOptions::new()
         .read(true)
         .share_mode(1)
         .custom_flags(0x0020_0000)
-        .open(&path)
-        .context("Close any writer using \"default.project.json\" and retry.")?;
+        .open(path)
+        .with_context(|| {
+            format!(
+                "Check \"{}\" and close any writer before retrying.",
+                path.display()
+            )
+        })?;
     let document: Value = serde_json::from_reader(&mut file)
-        .context("Fix the JSON in \"default.project.json\" and retry.")?;
+        .with_context(|| format!("Fix the JSON in \"{}\" and retry.", path.display()))?;
     ensure!(
         document["tree"].is_object(),
-        "Add a valid \"tree\" to \"default.project.json\"."
+        "Add a valid \"tree\" to \"{}\".",
+        path.display()
     );
     Ok((file, document))
 }
 
 // Resolve existing spellings (including DOS short names) before comparing the
 // output with source mounts. Missing tails must also be protected for optional mounts.
-fn resolved(path: &Path) -> Result<PathBuf> {
+pub(crate) fn resolved(path: &Path) -> Result<PathBuf> {
     let mut result = PathBuf::new();
     for part in path.components() {
         match part {
@@ -97,7 +107,13 @@ fn resolved(path: &Path) -> Result<PathBuf> {
 
 pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<PathBuf> {
     let resolved_output = resolved(output)?;
-    check_mounts(root, &resolved_output, tree)?;
+    for source in mounts(root, tree)? {
+        ensure!(
+            !rproj_core::serve::synced(&resolved_output, &source),
+            "Choose a place outside the Rojo source path \"{}\".",
+            source.display()
+        );
+    }
     if root.join("wally.toml").try_exists()? {
         for package in rproj_core::inspect(root)?.packages {
             if package.realm != rproj_core::Realm::Dev {
@@ -121,7 +137,13 @@ pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<Pa
     Ok(PathBuf::from(drive))
 }
 
-fn check_mounts(root: &Path, output: &Path, node: &Value) -> Result<()> {
+pub(crate) fn mounts(root: &Path, tree: &Value) -> Result<Vec<PathBuf>> {
+    let mut sources = Vec::new();
+    collect_mounts(root, &mut sources, tree)?;
+    Ok(sources)
+}
+
+fn collect_mounts(root: &Path, sources: &mut Vec<PathBuf>, node: &Value) -> Result<()> {
     let Some(node) = node.as_object() else {
         return Ok(());
     };
@@ -131,19 +153,15 @@ fn check_mounts(root: &Path, output: &Path, node: &Value) -> Result<()> {
             let mount = optional
                 .unwrap_or(value)
                 .as_str()
-                .context("Fix \"$path\" in \"default.project.json\".")?;
+                .context("Fix \"$path\" in the selected Rojo project.")?;
             let source = resolved(&root.join(mount))?;
-            ensure!(
-                !Path::new(&output.to_string_lossy().to_lowercase())
-                    .starts_with(source.to_string_lossy().to_lowercase()),
-                "Choose a place outside the Rojo source path \"{mount}\"."
-            );
             ensure!(
                 optional.is_some() || source.try_exists()?,
                 "Restore the missing Rojo source or dependency \"{mount}\" and retry."
             );
+            sources.push(source);
         } else if !name.starts_with('$') {
-            check_mounts(root, output, value)?;
+            collect_mounts(root, sources, value)?;
         }
     }
     Ok(())
