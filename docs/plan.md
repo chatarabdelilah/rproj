@@ -1,6 +1,6 @@
 # rproj Roadmap
 
-Updated December 26, 2026. Keep current decisions and open checks here. Put dated
+Updated December 27, 2026. Keep current decisions and open checks here. Put dated
 delivery evidence in release notes, acceptance records or the relevant PR.
 
 ## Current State
@@ -8,6 +8,10 @@ delivery evidence in release notes, acceptance records or the relevant PR.
 [`0.29.1`](releases/release-notes-0.29.1.md) is the published alpha. On Windows,
 `cargo install rproj` builds Desktop and its matching CLI. Both Desktop and CLI-only
 installs require Rust `1.100.1` or newer. The shared library supports Rust `1.89`.
+
+Windows source builds include [Rojo Build](../README.md#build-a-place) in Desktop
+and the CLI. This work is unreleased. The [acceptance record](rojo-build-acceptance.md)
+separates native runs from controlled save and recovery tests.
 
 The owner confirmed the [Desktop upgrade](windows-install-acceptance.md#desktop-upgrade-from-0290-to-0291)
 from `0.29.0` to `0.29.1`. That run used the older updater. Interactive failure recovery
@@ -70,7 +74,7 @@ Windows coverage and remaining display checks.
 | Setup | Check explicit installation consent, missing tools and safe retries in an authorized environment. |
 | Creation | Verify minimal and Wally output, pins, saved choices, revisions and cancellation. |
 | Maintenance | Exercise template validation, reset and repair. Check that configuration, composition, updates and Upgrade preserve drafts, source and unrelated settings on cancellation or conflict. |
-| Daily use | Verify Watch recovery, runner dispatch, clipboard delivery and Catalog browser handoff. |
+| Daily use | Verify Watch recovery and ownership during Build, safe place replacement, runner dispatch, clipboard delivery and Catalog browser handoff. |
 | Tests & CI | Exercise clean and deliberately failing fixtures. Check TestEZ Studio guidance and explicit Lute arguments. Generated TestEZ and Local Studio CI run quality checks only. Open Cloud CI must reject missing credentials and run configured tests when provisioned. |
 | Native & CLI | Check focus, scaling and restart in a real window. Check Unicode, interruption and redirected output for direct commands. |
 
