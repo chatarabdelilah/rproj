@@ -564,6 +564,7 @@ impl Workbench {
                     .tooltip(move |window, cx| Tooltip::new(summary.clone()).build(window, cx))
                     .child(self.source_activity_summary(true)),
             )
+            .children(self.reveal_button(cx))
             .when(self.setup_applying(), |view| {
                 view.child(
                     Button::new("activity-stop-setup")
@@ -584,15 +585,21 @@ impl Workbench {
                             .label("Cancel")
                             .disabled(
                                 !operation.cancellable()
-                                    || self
-                                        .operations
-                                        .latest
-                                        .as_ref()
-                                        .is_some_and(|run| run.status == RunStatus::Cancelling),
+                                    || self.operations.latest.as_ref().is_some_and(|run| {
+                                        matches!(
+                                            run.status,
+                                            RunStatus::Cancelling | RunStatus::Saving
+                                        )
+                                    }),
                             )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((operation, cancellation)) = &this.running
                                     && operation.cancellable()
+                                    && this
+                                        .operations
+                                        .latest
+                                        .as_ref()
+                                        .is_some_and(|run| run.status == RunStatus::Running)
                                 {
                                     cancellation.cancel();
                                     this.operations.cancel();

@@ -22,7 +22,7 @@ categories = ["command-line-utilities", "development-tools", "game-development"]
 
 [features]
 default = ["desktop"]
-desktop = ["dep:gpui-kit", "dep:jiff"]
+desktop = ["dep:gpui-kit", "dep:jiff", "windows/Win32_System_Com", "windows/Win32_UI_Shell_Common"]
 desktop-tests = ["desktop", "gpui-kit/test-support"]
 
 [[bin]]

@@ -32,7 +32,13 @@ impl Fixture {
     }
 
     fn build(&self, run: impl FnOnce(&Path) -> Result<()>) -> Result<SavedPlace> {
-        execute(&self.request, Some(&self.records), &Control::default(), run)
+        execute(
+            &self.request,
+            Some(&self.records),
+            &Control::default(),
+            None,
+            run,
+        )
     }
 
     fn save(&self) -> SavedPlace {
@@ -148,7 +154,7 @@ fn empty_output_failure_and_cancellation_keep_the_previous_place() {
     assert!(error.to_string().contains("fixture failed"));
     f.assert_intact(b"good");
     let control = Control::default();
-    let err = execute(&f.request, Some(&f.records), &control, |p| {
+    let err = execute(&f.request, Some(&f.records), &control, None, |p| {
         fs::write(p, "partial")?;
         assert!(control.cancel());
         Ok(())
@@ -241,10 +247,16 @@ fn custom_output_recognition_needs_project_identity_contents_and_reliable_storag
     f.save();
     let blocked = f._root.path().join("blocked");
     fs::write(&blocked, "not a directory").unwrap();
-    let saved = execute(&f.request, Some(&blocked), &Control::default(), |stage| {
-        fs::write(stage, "good")?;
-        Ok(())
-    })
+    let saved = execute(
+        &f.request,
+        Some(&blocked),
+        &Control::default(),
+        None,
+        |stage| {
+            fs::write(stage, "good")?;
+            Ok(())
+        },
+    )
     .unwrap();
     assert!(saved.warning.unwrap().contains("consent"));
     assert_eq!(fs::read(&saved.path).unwrap(), b"good");

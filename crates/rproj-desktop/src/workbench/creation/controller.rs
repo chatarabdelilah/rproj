@@ -421,6 +421,13 @@ impl Workbench {
             self.app_settings.close_pending = true;
             return false;
         }
+        if matches!(self.running, Some((Operation::Build(_), _))) {
+            self.activity.append_untagged(
+                "Wait for Build to finish before closing. Cancel is available until saving begins.",
+            );
+            cx.notify();
+            return false;
+        }
         if self.teardown_uncertain() {
             self.operations.expanded = true;
             cx.notify();

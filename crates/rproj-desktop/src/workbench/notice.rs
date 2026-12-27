@@ -89,10 +89,12 @@ impl Workbench {
         }
         let run = self.operations.latest.as_ref()?;
         let id = run.id;
-        let action = if run.operation == Operation::Check {
-            "Check passed"
-        } else {
-            "Test passed"
+        let action = match run.operation {
+            Operation::Build(_) if self.project.as_ref() != Some(&run.project) => return None,
+            Operation::Build(_) if run.saved.as_ref()?.warning.is_some() => "Saved with a warning",
+            Operation::Build(_) => "Place saved",
+            Operation::Check => "Check passed",
+            _ => "Test passed",
         };
         let project = label(
             run.project_name.as_deref(),
