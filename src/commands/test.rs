@@ -85,6 +85,7 @@ fn run_project(
     #[cfg(windows)]
     if access.serving() {
         super::serve::prepared(project_dir, Some(project), true)?;
+        drop(access);
         if runner == TestRunner::JestRoblox && uses_studio_cli(arguments, project.jest_backend()) {
             ensure_jest_runtime()?;
         }
@@ -103,8 +104,6 @@ fn run_project(
             {
                 wally::sync_for_test(project_dir, "default.project.json", &project.packages)?;
             }
-            let (program, args) = invocation(runner, arguments);
-            run_runner(program, &args, project_dir)
         }
         TestRunner::JestRoblox => {
             if uses_studio_cli(arguments, project.jest_backend()) {
@@ -116,10 +115,12 @@ fn run_project(
             jest::refresh_project(project_dir)?;
             jest::ensure_config(project_dir, project.jest_backend())?;
             wally::sync_for_test(project_dir, jest::PROJECT_FILE, &project.packages)?;
-            let (program, args) = invocation(runner, arguments);
-            run_runner(program, &args, project_dir)
         }
     }
+    #[cfg(windows)]
+    drop(access);
+    let (program, args) = invocation(runner, arguments);
+    run_runner(program, &args, project_dir)
 }
 
 fn ensure_jest_runtime() -> Result<()> {

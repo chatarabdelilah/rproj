@@ -174,6 +174,15 @@ fn foreground() {
     failure(&mut command(&["watch"]), "Ctrl+C");
     failure(&mut command(&["test", "--", "tests"]), "Ctrl+C");
     stop(session, selected);
+    let crash = Fixture::new();
+    crash.custom(selected);
+    fs::write(crash.root.join("hold-launcher"), "").unwrap();
+    let server = crash.start(&args, path);
+    fs::write(crash.root.join("exit-listener"), "").unwrap();
+    let outcome = server.finish();
+    assert_ne!(outcome.code, 0);
+    outcome.assert_contains("listener on");
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
     failure(&mut command(&args), "Example");
     assert!(!f.root.join("wally.lock").exists());
     assert_eq!(
@@ -200,7 +209,7 @@ fn preparation_and_active_mounts_are_project_scoped() {
     let path = paths::resolved(&f.root.join("src/Game.rbxl")).unwrap();
     assert!(build_guard(&path).is_err());
     drop(active);
-    let _build = build_guard(&path).unwrap();
+    let mut pins = build_guard(&path).unwrap();
     let gate = compatibility::Gate::start(&other.root).unwrap();
     assert!(
         gate.publish(
@@ -210,6 +219,22 @@ fn preparation_and_active_mounts_are_project_scoped() {
         .is_err()
     );
     assert!(guard(&f.root, Operation::Configure).is_ok());
+    let gate = compatibility::Gate::start(&f.root).unwrap();
+    let project = f.root.join(CUSTOM);
+    f.custom(34872);
+    let _active = gate.publish(&project, &[]).unwrap();
+    fs::write(
+        &project,
+        r#"{"tree":{"Nested":{"$path":"nested.project.json"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        f.root.join("nested.project.json"),
+        r#"{"tree":{"Shared":{"$path":"src"},"Again":{"$path":"nested.project.json"}}}"#,
+    )
+    .unwrap();
+    let error = before_save(&path, &mut pins).unwrap_err();
+    assert!(error.to_string().contains("synced path"), "{error:#}");
 }
 
 #[test]

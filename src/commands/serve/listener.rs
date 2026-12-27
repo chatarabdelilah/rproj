@@ -16,7 +16,7 @@ use winsafe::{GetSystemDirectory, HPROCESS, HPROCESSLIST, co};
 
 pub(super) enum State {
     Waiting,
-    Owned,
+    Owned(winsafe::guard::CloseHandleGuard<HPROCESS>),
     Busy,
 }
 
@@ -100,7 +100,7 @@ pub(super) async fn probe(address: SocketAddrV4, leader: u32, launched: u64) -> 
         && owner(address).await? == Some(pid)
         && handles.iter().all(|p| p.GetExitCodeProcess() == Ok(259))
     {
-        return Ok(State::Owned);
+        return Ok(State::Owned(handles.swap_remove(0)));
     }
     Ok(State::Waiting)
 }

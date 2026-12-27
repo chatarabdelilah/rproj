@@ -13,7 +13,12 @@ fn main() {
     }
     if args[0] == "listen" {
         let _listener = TcpListener::bind(("127.0.0.1", args[1].parse::<u16>().unwrap())).unwrap();
-        thread::sleep(Duration::from_secs(45));
+        for _ in 0..450 {
+            if std::path::Path::new("exit-listener").exists() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
         return;
     }
     assert_eq!(&args[..4], ["serve", "--address", "127.0.0.1", "--port"]);
@@ -27,4 +32,7 @@ fn main() {
         .args(["listen", &args[4]])
         .spawn()
         .unwrap();
+    if std::path::Path::new("hold-launcher").exists() {
+        thread::sleep(Duration::from_secs(45));
+    }
 }

@@ -25,7 +25,7 @@ mod compatibility;
 mod listener;
 #[cfg(test)]
 mod tests;
-pub(crate) use compatibility::{Access, build_guard, guard};
+pub(crate) use compatibility::{Access, before_save, build_guard, guard};
 
 pub(crate) fn run(selection: Option<PathBuf>, port: Option<NonZeroU16>) -> Result<()> {
     interrupt::install()?;
@@ -55,7 +55,8 @@ pub(crate) fn run(selection: Option<PathBuf>, port: Option<NonZeroU16>) -> Resul
         port,
     }
     .resolve(&document)?;
-    let mounts = paths::mounts(root, &document["tree"])?;
+    let mut sources = vec![source];
+    let mounts = paths::serve_mounts(&project, &document["tree"], &mut sources)?;
     packages(root, &mounts)?;
     if let Some(address) = &status.overridden_address {
         eprintln!(
@@ -68,7 +69,7 @@ pub(crate) fn run(selection: Option<PathBuf>, port: Option<NonZeroU16>) -> Resul
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(launch(&rojo, root, &status, selection.as_deref(), source))
+    runtime.block_on(launch(&rojo, root, &status, selection.as_deref(), sources))
 }
 
 fn packages(root: &Path, mounts: &[PathBuf]) -> Result<()> {
@@ -172,7 +173,7 @@ async fn launch(
     root: &Path,
     status: &Status,
     selection: Option<&Path>,
-    source: fs::File,
+    sources: Vec<fs::File>,
 ) -> Result<()> {
     let address = status.address;
     let file = status
@@ -202,7 +203,8 @@ async fn launch(
     )?;
     let launched = listener::created(&launcher)?;
     let started = Instant::now();
-    let mut startup = Some(source);
+    let mut startup = Some(sources);
+    let mut server: Option<winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>> = None;
     loop {
         if interrupt::requested() {
             child
@@ -224,7 +226,12 @@ async fn launch(
                 status.project.display()
             );
         }
-        if startup.is_some() {
+        if let Some(process) = &server {
+            ensure!(
+                process.GetExitCodeProcess()? == 259,
+                "The Rojo listener on {address} exited. Check Rojo output and retry Serve."
+            );
+        } else {
             let mut probe = std::pin::pin!(listener::probe(address, leader, launched));
             let state = loop {
                 if interrupt::requested() {
@@ -242,8 +249,10 @@ async fn launch(
             };
             match state {
                 listener::State::Waiting => {}
-                listener::State::Busy => return Err(busy(address, selection)),
-                listener::State::Owned => {
+                listener::State::Busy => return Err(busy(address, selection)
+                    .context("Cannot verify the listener's process tree. If using nested launchers, retry with Rojo directly on PATH.")),
+                listener::State::Owned(process) => {
+                    server = Some(process);
                     drop(startup.take());
                     println!(
                         "Serving \"{}\" on {address}. Press Ctrl+C here to stop.",

@@ -143,6 +143,46 @@ pub(crate) fn mounts(root: &Path, tree: &Value) -> Result<Vec<PathBuf>> {
     Ok(sources)
 }
 
+// A mounted project can map sources outside its own folder. Traverse its
+// mappings once, including directory mounts with a default project. Rojo
+// diagnoses recursive projects; a cycle must never recurse in rproj.
+pub(crate) fn serve_mounts(
+    project: &Path,
+    tree: &Value,
+    pins: &mut Vec<File>,
+) -> Result<Vec<PathBuf>> {
+    let mut seen = std::collections::HashSet::from([project.canonicalize()?]);
+    let mut sources = mounts(
+        project.parent().context("Missing Serve project folder.")?,
+        tree,
+    )?;
+    let mut index = 0;
+    while index < sources.len() {
+        let source = &sources[index];
+        index += 1;
+        let path = if source.is_dir() {
+            resolved(&source.join(PROJECT_FILE))?
+        } else if source
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"))
+        {
+            source.clone()
+        } else {
+            continue;
+        };
+        if !path.try_exists()? || !seen.insert(path.clone()) {
+            continue;
+        }
+        let (pin, doc) = document(&path)?;
+        pins.push(pin);
+        sources.extend(mounts(
+            path.parent().context("Missing nested project folder.")?,
+            &doc["tree"],
+        )?);
+    }
+    Ok(sources)
+}
+
 fn collect_mounts(root: &Path, sources: &mut Vec<PathBuf>, node: &Value) -> Result<()> {
     let Some(node) = node.as_object() else {
         return Ok(());

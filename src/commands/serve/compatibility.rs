@@ -114,21 +114,32 @@ pub(crate) fn build_guard(output: &Path) -> Result<Vec<File>> {
     let dir = storage()?;
     let _gate = outputs(&dir)?;
     let mut pins = Vec::new();
-    for file in reservations(&dir, "active")? {
-        let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
-        check_operation(&mounts, Operation::Build(output))?;
-        // A saved edit can change the mapping while Rojo is watching.
-        let root = project.parent().context("Missing Serve project folder.")?;
-        let (source, doc) = super::paths::document(&project)?;
-        let current = super::paths::mounts(root, &doc["tree"])?;
-        check_operation(&current, Operation::Build(output))?;
-        // Keep the checked mapping stable through staging and publication.
-        pins.push(source);
-    }
+    check_output(&dir, output, &mut pins)?;
     let file = reserve(&dir.join(format!("{}.output", std::process::id())))?;
     serde_json::to_writer(&file, output)?;
     pins.push(file);
     Ok(pins)
+}
+
+// Serve may have started while Rojo was producing the temporary place.
+pub(crate) fn before_save(output: &Path, pins: &mut Vec<File>) -> Result<()> {
+    let dir = storage()?;
+    let _gate = outputs(&dir)?;
+    check_output(&dir, output, pins)
+}
+
+fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
+    for file in reservations(dir, "active")? {
+        let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
+        check_operation(&mounts, Operation::Build(output))?;
+        // A saved edit can change the mapping while Rojo is watching.
+        let (source, doc) = super::paths::document(&project)?;
+        let current = super::paths::serve_mounts(&project, &doc["tree"], pins)?;
+        check_operation(&current, Operation::Build(output))?;
+        // Keep the checked mapping stable through staging and publication.
+        pins.push(source);
+    }
+    Ok(())
 }
 
 pub(crate) struct Access {
