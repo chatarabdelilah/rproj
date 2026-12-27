@@ -4,8 +4,8 @@ use std::{env, fs, io::Write, process::Command, thread, time::Duration};
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     if args[0] == "writer" {
-        // Give the shim time to exit before its descendant writes anything.
-        thread::sleep(Duration::from_millis(150));
+        let gate = fs::File::open("launcher.lock").unwrap();
+        gate.lock().unwrap();
         let mut file = fs::File::create(&args[1]).unwrap();
         file.write_all(b"partial").unwrap();
         println!("Writer ready");
@@ -21,8 +21,12 @@ fn main() {
         eprintln!("Fixture build failed");
         std::process::exit(2);
     }
+    let gate = fs::File::create("launcher.lock").unwrap();
+    gate.lock().unwrap();
     let _writer = Command::new(env::current_exe().unwrap())
         .args(["writer", &args[3]])
         .spawn()
         .unwrap();
+    // Let Windows release the lock at process exit, before the writer starts.
+    std::process::exit(0);
 }

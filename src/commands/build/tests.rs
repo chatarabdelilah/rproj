@@ -348,6 +348,7 @@ fn build_process() {
             .unwrap()
             .success()
     );
+    fs::create_dir_all(root.join("watch")).unwrap();
     let gate = fs::File::create(root.join("watch/start.lock")).unwrap();
     gate.lock().unwrap();
     let blocked = command().output().unwrap();
