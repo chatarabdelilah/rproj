@@ -571,16 +571,22 @@ fn mutation_guard_inner(
 }
 
 fn check_operation(snapshot: &Snapshot, same_project: bool, allow_watching: bool) -> Result<()> {
-    ensure!(
-        !snapshot.state.active()
-            || if allow_watching {
-                snapshot.state == State::Watching
-            } else {
-                !same_project
-            },
-        "Stop background Watch before changing this project or machine setup, or wait until recovery finishes before testing. {}. Run `rproj watch stop`.",
-        snapshot.display()
-    );
+    if !snapshot.state.active() {
+        return Ok(());
+    }
+    if allow_watching {
+        ensure!(
+            snapshot.state == State::Watching,
+            "Run `rproj watch status` and retry when Watch is running normally or has stopped.\n{}",
+            snapshot.display()
+        );
+    } else {
+        ensure!(
+            !same_project,
+            "Stop background Watch before changing this project or machine setup. Run `rproj watch stop`.\n{}",
+            snapshot.display()
+        );
+    }
     Ok(())
 }
 
