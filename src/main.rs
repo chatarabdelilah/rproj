@@ -124,6 +124,7 @@ fn log_command(cli: &Cli) {
         Some(Command::Configure { key }) => format!("configure key={key:?}"),
         Some(Command::Upgrade { yes }) => format!("upgrade yes={yes}"),
         Some(Command::Watch { .. }) => "watch".into(),
+        Some(Command::Build { .. }) => "build".into(),
         Some(Command::Test { args }) => format!(
             "test; {} passthrough arguments (values omitted)",
             args.len()
@@ -159,6 +160,14 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             Some(cli::WatchCommand::Logs) => background_watch::show_logs(),
             Some(cli::WatchCommand::Stop) => background_watch::stop(),
         },
+        #[cfg(windows)]
+        Some(Command::Build {
+            output,
+            format,
+            overwrite,
+        }) => commands::build::run(output, format, overwrite),
+        #[cfg(not(windows))]
+        Some(Command::Build { .. }) => anyhow::bail!("Safe place builds require Windows."),
         Some(Command::Test { args }) => commands::test::run(&args),
         Some(Command::Copy) => commands::copy::run(),
         Some(Command::Info { key }) => commands::info::run(key.as_deref()),

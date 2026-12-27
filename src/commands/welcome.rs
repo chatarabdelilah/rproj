@@ -47,6 +47,11 @@ const COMMANDS: &[(&str, &str, &[&str])] = &[
         &["Resume the dev loop: install what's missing, watch the sourcemap"],
     ),
     (
+        "📦",
+        "rproj build",
+        &["Build a place from default.project.json with Rojo"],
+    ),
+    (
         "🧪",
         "rproj test [args]",
         &["Restore dependencies and run the project's selected test runner"],
@@ -140,6 +145,7 @@ mod tests {
             "configure",
             "upgrade",
             "watch",
+            "build",
             "test",
             "copy",
             "info",

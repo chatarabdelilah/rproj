@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 
-pub(super) fn preserve(source: &Path, pending: &tempfile::NamedTempFile) -> Result<()> {
+pub(crate) fn preserve(source: &Path, pending: &tempfile::NamedTempFile) -> Result<()> {
     let permissions = fs::metadata(source)
         .with_context(|| format!("could not read permissions for {}", source.display()))?
         .permissions();
