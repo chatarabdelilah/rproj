@@ -60,9 +60,14 @@ fn a_new_destination_cannot_clobber_a_file_created_during_build() {
     let f = Fixture::new();
     let err = f
         .build(|stage| {
-            assert_eq!(stage.parent(), f.place.parent());
+            // Windows can return a short alias for the temporary directory.
+            assert_eq!(
+                stage.parent().unwrap().canonicalize()?,
+                f.place.parent().unwrap().canonicalize()?
+            );
             assert_eq!(stage.extension(), f.place.extension());
-            assert_ne!(stage, f.place);
+            assert_ne!(stage.file_name(), f.place.file_name());
+            assert!(!f.place.exists());
             fs::write(stage, b"new")?;
             fs::write(&f.place, b"someone else's work")?;
             Ok(())
@@ -216,7 +221,11 @@ fn custom_output_recognition_needs_project_identity_contents_and_reliable_storag
     let mut f = Fixture::new();
     f.request.output = Some("../exports/Game.rbxlx".into());
     let saved = f.save();
-    assert_eq!(saved.path, f._root.path().join("exports/Game.rbxlx"));
+    let expected = f._root.path().join("exports/Game.rbxlx");
+    assert_eq!(
+        saved.path.canonicalize().unwrap(),
+        expected.canonicalize().unwrap()
+    );
     assert!(f.save().warning.is_none());
     let project = f.request.project.clone();
     fs::rename(&project, f._root.path().join("first")).unwrap();
