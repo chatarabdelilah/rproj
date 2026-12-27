@@ -33,6 +33,8 @@ pub fn owned_teardown_unconfirmed(error: &anyhow::Error) -> bool {
     error.is::<OwnedTeardownUnconfirmed>()
 }
 
+#[cfg(windows)]
+mod build;
 #[path = "operations/composition.rs"]
 mod composition;
 #[path = "operations/creation.rs"]
@@ -75,11 +77,12 @@ pub enum Operation {
     SwitchWatch,
     Check,
     Test,
+    Build(crate::build::Format),
 }
 
 impl Operation {
     pub fn cancellable(self) -> bool {
-        matches!(self, Self::Check | Self::Test)
+        matches!(self, Self::Check | Self::Test | Self::Build(_))
     }
 }
 
@@ -96,8 +99,19 @@ pub enum OperationOutcome {
 #[derive(Clone, Debug)]
 pub enum OperationEvent {
     Started,
-    Output { stderr: bool, text: String },
-    Finished { outcome: OperationOutcome },
+    ReviewBuild {
+        path: PathBuf,
+        approve: std::sync::mpsc::SyncSender<()>,
+    },
+    Saving,
+    Saved(crate::build::SavedPlace),
+    Output {
+        stderr: bool,
+        text: String,
+    },
+    Finished {
+        outcome: OperationOutcome,
+    },
 }
 
 #[derive(Clone, Default)]
@@ -355,10 +369,13 @@ fn execute(
     cancellation: &Cancellation,
     sink: Arc<dyn Fn(OperationEvent) + Send + Sync>,
 ) -> Result<OperationOutcome> {
-    let verb = if operation == Operation::Check {
-        "check"
-    } else {
-        "test"
+    let verb = match operation {
+        Operation::Build(format) => {
+            return build::execute(worker, project, format, cancellation, sink);
+        }
+        Operation::Check => "check",
+        Operation::Test => "test",
+        _ => bail!("Watch requires an acknowledged control call."),
     };
     execute_owned(worker, &[WORKER_FLAG, verb], project, cancellation, sink)
 }

@@ -11,6 +11,8 @@ use rproj_core::build::{Consent, Control, Format, PROJECT_FILE, Request, SavedPl
 
 mod files;
 mod paths;
+mod worker;
+pub(crate) use worker::worker;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -41,6 +43,19 @@ pub fn run(output: Option<PathBuf>, format: Option<Format>, overwrite: bool) -> 
     ctrlc::try_set_handler(move || {
         signal.cancel();
     })?;
+    let saved = build(&request, &control, None)?;
+    println!("Saved place \"{}\".", saved.path.display());
+    if let Some(message) = saved.warning {
+        eprintln!("Warning » {message}");
+    }
+    Ok(())
+}
+
+fn build(
+    request: &Request,
+    control: &Control,
+    desktop: Option<&worker::Session>,
+) -> Result<SavedPlace> {
     let _guard = crate::background_watch::mutation_guard(Some(&request.project), true)
         .context("Wait for Watch startup or recovery to finish and retry the build.")?;
     let rojo = crate::steps::executable("rojo")
@@ -51,25 +66,21 @@ pub fn run(output: Option<PathBuf>, format: Option<Format>, overwrite: bool) -> 
         .map(|dirs| dirs.data_local_dir().join("builds"));
     #[cfg(test)]
     let records = Some(request.project.join("records"));
-    let saved = execute(&request, records.as_deref(), &control, |stage| {
-        let status = run_rojo(&rojo, &request.project, stage, &control)?;
+    execute(request, records.as_deref(), control, desktop, |stage| {
+        let status = run_rojo(&rojo, &request.project, stage, control, desktop.is_some())?;
         ensure!(
             status.success(),
             "Rojo failed with {status}. Check \"default.project.json\" and restore any missing tools or dependencies before retrying."
         );
         Ok(())
-    })?;
-    println!("Saved place \"{}\".", saved.path.display());
-    if let Some(message) = saved.warning {
-        eprintln!("Warning » {message}");
-    }
-    Ok(())
+    })
 }
 
 fn execute(
     request: &Request,
     records: Option<&Path>,
     control: &Control,
+    desktop: Option<&worker::Session>,
     run: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<SavedPlace> {
     check(control)?;
@@ -84,9 +95,9 @@ fn execute(
     }
     let path = paths::destination(root, &destination.path, &document["tree"])?;
     let _parents = paths::directories(path.parent().context("Choose an output folder.")?, true)?;
-    let target = files::Target::claim(root, path, request.consent, records)?;
+    let target = files::Target::claim(root, path, request.consent, records, desktop)?;
     check(control)?;
-    target.build(root, destination.format, control, run)
+    target.build(root, destination.format, control, desktop, run)
 }
 
 fn check(control: &Control) -> Result<()> {
@@ -96,7 +107,13 @@ fn check(control: &Control) -> Result<()> {
     Ok(())
 }
 
-fn run_rojo(rojo: &Path, root: &Path, stage: &Path, control: &Control) -> Result<ExitStatus> {
+fn run_rojo(
+    rojo: &Path,
+    root: &Path,
+    stage: &Path,
+    control: &Control,
+    desktop: bool,
+) -> Result<ExitStatus> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -106,7 +123,12 @@ fn run_rojo(rojo: &Path, root: &Path, stage: &Path, control: &Control) -> Result
                 .args(["build", PROJECT_FILE, "-o"])
                 .arg(stage)
                 .stdin(Stdio::null())
-                .stdout(Stdio::inherit())
+                // Reserve worker stdout for structured reports only.
+                .stdout(if desktop {
+                    Stdio::from(std::io::stderr())
+                } else {
+                    Stdio::inherit()
+                })
                 .stderr(Stdio::inherit());
         });
         command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(

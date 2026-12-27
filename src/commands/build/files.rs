@@ -111,6 +111,7 @@ impl Target {
         path: PathBuf,
         consent: Consent,
         records: Option<&Path>,
+        desktop: Option<&super::worker::Session>,
     ) -> Result<Self> {
         let dir = path.parent().context("Missing output folder.")?;
         let parent = identity(dir, true)?.context("Missing output folder.")?;
@@ -148,11 +149,22 @@ impl Target {
             && consent == Consent::RecognizedOnly
         {
             let known = record.as_ref().and_then(|p| read_record(p).ok());
-            ensure!(
-                known.is_some() && known == stamp.evidence(project, &path, &parent).ok(),
-                "The place at \"{}\" is unfamiliar or modified. Review it and retry with \"--overwrite\" or choose another \"-o\" path.",
-                path.display()
-            );
+            if known.is_none() || known != stamp.evidence(project, &path, &parent).ok() {
+                let Some(session) = desktop else {
+                    anyhow::bail!(
+                        "The place at \"{}\" is unfamiliar or modified. Review it and retry with \"--overwrite\" or choose another \"-o\" path.",
+                        path.display()
+                    );
+                };
+                // Keep the claim, directory pins and saved project open across the
+                // dialog. Consent never changes the stamp required by save().
+                session.review(&path)?;
+                ensure!(
+                    Stamp::read(&path)?.as_ref().map(|(s, _)| s) == Some(stamp),
+                    "The destination changed during review. Inspect \"{}\" and retry.",
+                    path.display()
+                );
+            }
         }
         Ok(Self {
             path,
@@ -169,6 +181,7 @@ impl Target {
         project: &Path,
         format: Format,
         control: &Control,
+        desktop: Option<&super::worker::Session>,
         run: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<SavedPlace> {
         let temp = tempfile::Builder::new()
@@ -203,8 +216,17 @@ impl Target {
             Ok(())
         })();
         drop(temp);
-        let result =
-            result.and_then(|()| self.save(project, &stage, &owned, || control.begin_save()));
+        let result = result.and_then(|()| {
+            self.save(project, &stage, &owned, || {
+                if !control.begin_save() {
+                    return false;
+                }
+                if let Some(session) = desktop {
+                    session.saving();
+                }
+                true
+            })
+        });
         result.map_err(|error| {
             let recovery = || format!("Inspect \"{}\" after Rojo stops and remove it only if it is the partial build.", stage.display());
             if error.is::<super::UnconfirmedStop>() {
@@ -299,6 +321,10 @@ impl Target {
                 .record
                 .as_deref()
                 .context("Local data folder unavailable.")?;
+            // NTFS can carry the old name's creation time over to the new place.
+            // Read the published timestamp from the same write-protected handle.
+            let mut output = output;
+            output.created = file.metadata()?.creation_time();
             write_record(record, &output.evidence(project, &self.path, &self.parent)?)
         };
         if let Err(error) = remember() {
@@ -372,7 +398,7 @@ mod tests {
         let dir = root.path();
         let path = dir.join("Game.rbxl");
         let stage = dir.join("temp.rbxl");
-        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None).unwrap();
+        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None, None).unwrap();
         assert!(
             target
                 .save(dir, &stage, "missing", || panic!("missing output"))
@@ -399,7 +425,7 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"late arrival");
         drop(target);
 
-        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None).unwrap();
+        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None, None).unwrap();
         let late = Control::default();
         let saved = target
             .save(dir, &stage, &owned, || {
@@ -420,7 +446,7 @@ mod tests {
         let stage = dir.join("temp.rbxl");
         fs::write(&path, "old").unwrap();
         fs::write(&stage, "new").unwrap();
-        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None).unwrap();
+        let target = Target::claim(dir, path.clone(), Consent::Overwrite, None, None).unwrap();
         let owned = regular(&stage).unwrap().unwrap();
         let err = target
             .save(dir, &stage, &owned, || {
@@ -440,7 +466,7 @@ mod tests {
         let previous = target.previous.clone();
         move_new(&path, &previous).unwrap();
         drop(target);
-        assert!(Target::claim(dir, path.clone(), Consent::Overwrite, None).is_err());
+        assert!(Target::claim(dir, path.clone(), Consent::Overwrite, None, None).is_err());
         assert_eq!(fs::read(previous).unwrap(), b"replacement");
         assert!(!path.exists());
     }

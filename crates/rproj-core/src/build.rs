@@ -60,10 +60,21 @@ pub struct Destination {
     pub used_folder_name: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedPlace {
     pub path: PathBuf,
     pub warning: Option<String>,
+}
+
+/// Private worker stdout. Rojo's output travels on a separate pipe.
+#[doc(hidden)]
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Report {
+    Review(PathBuf),
+    Saving,
+    Saved(SavedPlace),
+    Cancelled(String),
+    Failed { message: String, uncertain: bool },
 }
 
 impl Request {

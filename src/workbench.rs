@@ -69,6 +69,8 @@ fn dispatch(operation: Operation) -> Result<()> {
             let project = std::env::current_dir().context("could not read project directory")?;
             run_check(&project)
         }
+        #[cfg(windows)]
+        Operation::Build => crate::commands::build::worker(),
         Operation::Test => crate::commands::test::run(&[]),
         Operation::CreationContext => {
             let text = serde_json::to_string(&creation::context()?)?;
@@ -162,6 +164,8 @@ enum Operation {
     Start,
     Stop,
     Check,
+    #[cfg(windows)]
+    Build,
     Test,
     CreationContext,
     CreationJob(std::path::PathBuf),
@@ -241,6 +245,8 @@ fn parse_operation(mut args: impl Iterator<Item = OsString>) -> Result<Operation
         Some("start") => Ok(Operation::Start),
         Some("stop") => Ok(Operation::Stop),
         Some("check") => Ok(Operation::Check),
+        #[cfg(windows)]
+        Some("build-v1") => Ok(Operation::Build),
         Some("test") => Ok(Operation::Test),
         _ => bail!("unknown workbench operation"),
     }

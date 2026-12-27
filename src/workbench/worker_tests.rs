@@ -200,6 +200,83 @@ struct Captured {
     stderr: String,
 }
 
+#[test]
+fn desktop_build_keeps_one_claim_and_trusts_only_worker_reports() {
+    use rproj_core::build::Format;
+    let fixture = Fixture::new();
+    let project = &fixture.project;
+    let path = project.join("build/Isolated worker fixture.rbxl");
+    fs::copy(
+        fixture.root.join("worker-bridge.exe"),
+        fixture.root.join("tools/rojo.exe"),
+    )
+    .unwrap();
+    let run = |action: &'static str| {
+        let token = Cancellation::default();
+        let signal = token.clone();
+        let saved = Arc::new(Mutex::new(None));
+        let report = saved.clone();
+        let result = fixture.client.run(
+            Operation::Build(Format::Rbxl),
+            project,
+            &token,
+            move |event| match event {
+                OperationEvent::ReviewBuild { path, approve } => {
+                    if action == "change" {
+                        fs::write(path, "during review").unwrap();
+                    }
+                    if matches!(action, "replace" | "change") {
+                        approve.send(()).unwrap();
+                    } else {
+                        assert_eq!(action, "refuse");
+                    }
+                }
+                OperationEvent::Saving if action == "late" => signal.cancel(),
+                OperationEvent::Output { text, .. }
+                    if text.contains("untrusted") && action == "cancel" =>
+                {
+                    signal.cancel()
+                }
+                OperationEvent::Saved(place) => *report.lock().unwrap() = Some(place),
+                _ => {}
+            },
+        );
+        let saved = saved.lock().unwrap().take();
+        if matches!(result, Ok(OperationOutcome::Succeeded)) {
+            assert!(
+                saved.as_ref().unwrap().warning.is_none(),
+                "{action} {saved:?}"
+            );
+            assert_eq!(
+                saved.as_ref().unwrap().path.canonicalize().unwrap(),
+                path.canonicalize().unwrap()
+            );
+        } else {
+            assert!(saved.is_none());
+        }
+        result
+    };
+    assert_eq!(run("new").unwrap(), OperationOutcome::Succeeded);
+    assert_eq!(run("late").unwrap(), OperationOutcome::Succeeded);
+    let held = fixture.start_lock();
+    held.try_lock().unwrap();
+    assert!(format!("{:#}", run("blocked").unwrap_err()).contains("Wait for Watch"));
+    drop(held);
+    assert_eq!(fs::read(&path).unwrap(), b"generated");
+    fs::write(&path, "edited").unwrap();
+    assert_eq!(run("refuse").unwrap(), OperationOutcome::Cancelled);
+    assert_eq!(fs::read(&path).unwrap(), b"edited");
+    assert!(format!("{:#}", run("change").unwrap_err()).contains("changed during review"));
+    assert_eq!(fs::read(&path).unwrap(), b"during review");
+    assert_eq!(run("replace").unwrap(), OperationOutcome::Succeeded);
+    fs::write(project.join("fail"), "").unwrap();
+    assert!(format!("{:#}", run("fail").unwrap_err()).contains("Rojo failed"));
+    fs::write(project.join("hold"), "").unwrap();
+    assert_eq!(run("cancel").unwrap(), OperationOutcome::Cancelled);
+    assert_eq!(fs::read(&path).unwrap(), b"generated");
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+}
+
 impl Captured {
     fn assert_no_tool_ran(&self) {
         assert!(!self.stdout.contains("fixture Lute stdout"));
