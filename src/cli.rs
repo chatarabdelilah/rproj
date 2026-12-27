@@ -86,14 +86,24 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<WatchCommand>,
     },
-    /// Build a place from the current folder's default.project.json with Rojo
+    /// Build a place from the current folder's default.project.json with Rojo on Windows
     ///
-    /// Defaults to build/<project name>.rbxl. A missing or unsafe name uses
-    /// the folder name. Unchanged places built here are replaced automatically.
-    /// Restore missing tools and dependencies before retrying. Ctrl+C cancels
-    /// until the final save begins.
+    /// The default is build/<project name>.rbxl. A missing or unsafe name uses
+    /// the folder name. Restore missing tools and dependencies before retrying.
+    /// Build never installs them.
+    ///
+    /// Desktop and the CLI recognize unchanged outputs for this project and path.
+    /// Unfamiliar or modified places require --overwrite. A destination change
+    /// during the build stops the save.
+    ///
+    /// Rojo streams output even without --verbose. Ctrl+C cancels through the
+    /// final checks. Once saving begins, wait for the exit status and saved path.
+    #[command(
+        after_help = "Examples\n  rproj build\n  rproj build --format rbxlx\n  rproj build -o ../artifacts/Game.rbxl"
+    )]
     Build {
-        /// Save inside or outside the project. End the path with .rbxl or .rbxlx.
+        /// Save inside or outside the project. Relative paths start in the current folder.
+        /// The extension selects .rbxl (binary) or .rbxlx (XML).
         #[arg(short, long, value_name = "PATH")]
         output: Option<std::path::PathBuf>,
         /// Choose rbxl or rbxlx. Must match the extension when using -o.

@@ -1062,7 +1062,7 @@ fn held_owner_refuses_unresponsive_or_corrupt_session_replacement() {
 }
 
 #[test]
-fn mutation_policy_preserves_testing_and_blocks_conflicting_writes() {
+fn watch_guidance_distinguishes_build_and_test_from_conflicting_writes() {
     let mut snapshot = Snapshot {
         version: PROTOCOL,
         nonce: "fixture".into(),
@@ -1080,20 +1080,24 @@ fn mutation_policy_preserves_testing_and_blocks_conflicting_writes() {
         State::Unresponsive,
     ] {
         snapshot.state = state;
-        assert!(check_operation(&snapshot, true, false).is_err());
+        let conflict = check_operation(&snapshot, true, false).unwrap_err();
+        assert!(conflict.to_string().contains("rproj watch stop"));
         assert!(check_operation(&snapshot, false, false).is_ok());
-        assert_eq!(
-            check_operation(&snapshot, true, true).is_ok(),
-            state == State::Watching
-        );
-        assert_eq!(
-            check_operation(&snapshot, false, true).is_ok(),
-            state == State::Watching
-        );
+        for same_project in [true, false] {
+            let result = check_operation(&snapshot, same_project, true);
+            if state == State::Watching {
+                result.unwrap();
+            } else {
+                let guidance = result.unwrap_err().to_string();
+                assert!(guidance.contains("rproj watch status"));
+                assert!(!guidance.contains("rproj watch stop"));
+            }
+        }
     }
     for state in [State::Stopped, State::Failed] {
         snapshot.state = state;
         assert!(check_operation(&snapshot, true, false).is_ok());
+        assert!(check_operation(&snapshot, true, true).is_ok());
     }
 }
 

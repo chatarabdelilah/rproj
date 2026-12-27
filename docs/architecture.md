@@ -90,6 +90,34 @@ project Rokit pins. The desktop can prepare and explicitly apply one reviewed
 dependency or tool update. See [update discovery](../src/commands/updates.rs)
 and [reviewed Apply](../crates/rproj-desktop/src/workbench/updates/apply.rs).
 
+### Rojo Place Builds
+
+On Windows, **Overview → Build** and `rproj build` use the same
+[request and cancellation state](../crates/rproj-core/src/build.rs).
+The [executor](../src/commands/build.rs) runs external Rojo against the saved
+`default.project.json`. It checks source mounts and declared runtime package
+presence without restoring dependencies. Template validation remains separate in
+[`src/steps/rojo.rs`](../src/steps/rojo.rs).
+
+Desktop uses the [matching CLI worker](../src/commands/build/worker.rs).
+It streams tool output to Activity separately from review, saving and outcome
+reports. The worker keeps the destination claim during confirmation. Only a
+confirmed save for the current project enables **Show in Explorer**.
+
+The [Windows file checks](../src/commands/build/files.rs) pin directories and
+reserve the destination. Rojo writes to a unique sibling with the requested
+extension. After the process tree stops, the executor checks the output and
+rechecks the destination. The same process handles cancellation and commits to
+finishing the save. Replacement uses two moves that each refuse to overwrite.
+An interruption between them can leave the destination absent. A remaining
+`.previous` sibling blocks retries until inspected and recovered or moved.
+
+Per-user records under `builds/` in local rproj data bind the project and output
+paths to file and directory identities, timestamps and a content hash. The record
+uses the creation time after the move because NTFS can reuse a timestamp. A failed
+record write leaves the saved place available with a warning. See the
+[Windows acceptance record](rojo-build-acceptance.md).
+
 ### Watch, checks, and tests
 
 Foreground `rproj watch` restores dependencies and runs Rojo's sourcemap

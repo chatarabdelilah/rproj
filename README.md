@@ -132,6 +132,7 @@ Use `rproj info` to browse the complete current catalog and `rproj info <key>` t
 | `rproj watch` | Restore dependencies and start the Rojo development loop |
 | `rproj watch start` | Start persistent background sourcemap Watch on Windows |
 | `rproj watch status / logs / stop` | Inspect or stop the single background Watch from any directory |
+| `rproj build` | [Build a Roblox place](#build-a-place) with Rojo on Windows (unreleased) |
 | `rproj test [args]` | Run configured Jest tests, get Studio guidance for default TestEZ, or pass explicit arguments to Lute |
 | `rproj copy` | Copy source files with path headers |
 | `rproj info [key]` | Print the catalog or one named entry |
@@ -168,6 +169,69 @@ before project creation; ordinary Upgrade does not generate binary asset files.
 
 On Windows, `rproj watch start` runs that sourcemap Watch in the background after rproj closes. Only one project can run in the background per user. Use `rproj watch status`, `rproj watch logs`, and `rproj watch stop` from any directory. Stop finishes the active recovery command before skipping later work. During watching it terminates the owned process tree. Startup is manual; Watch does not restart after logout/reboot or failure. It does not run Rojo Serve.
 
+### Build a Place
+
+**Unreleased**
+
+Use a [Windows source build](#desktop-development-windows) from `main`. The
+published `0.29.1` alpha predates Build. Open a trusted project in Desktop or run
+the newly built CLI from its folder. Both use external Rojo and only the saved
+`default.project.json`. A separate `jest.project.json` stays out of the build.
+
+1. **Binary** → Select **Overview → Build**. For a project named `MyGame`, the result
+   is `build/MyGame.rbxl`. rproj creates the folder as needed.
+2. **XML** → Open the arrow beside **Build** and choose **Build XML (.rbxlx)**.
+   This writes `build/MyGame.rbxlx` once. The next **Build** uses binary again.
+   Use `Tab` to reach either control and `Enter` to activate it.
+3. **Find the place** → Open **Activity** for the saved path or choose
+   **Show in Explorer** to select the file. Failures expand Activity with a
+   recovery step.
+
+Run either format from a terminal...
+
+```powershell
+rproj build
+rproj build --format rbxlx
+```
+
+If the project name is missing or unsafe as a filename, rproj reports the fallback
+to the folder name. If neither works, specify a path with `-o`. Relative paths start
+in the current folder. Use a local destination outside source mounts and without
+links. The `.rbxl` or `.rbxlx` extension selects the format and must match any
+explicit `--format`.
+
+For automation, save to a sibling folder and check the exit code before using the
+place. Rojo prints its temporary filename before rproj finishes saving...
+
+```powershell
+rproj build -o ../artifacts/MyGame.rbxl
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+```
+
+**Replacing a Place**
+
+Desktop and the CLI share local records across restarts. Both replace an unchanged,
+recognized output for the same project and destination. For an unfamiliar or edited
+file, choose **Keep file** or **Replace** in Desktop. The CLI exits without prompting.
+After reviewing the file, repeat the command with `--overwrite` or choose another
+path. If the destination changes during the build, inspect it and retry even if you
+already approved replacement. A recording warning on standard error means the place
+was saved (exit `0`) and the next replacement needs consent.
+
+**Recovery & Cancellation**
+
+Restore Rojo on `PATH`, fix the saved project file or restore missing mounts and
+dependencies with the project's usual tools, then retry. Build never installs tools
+or synchronizes packages. A running Watch can stay active. Wait for startup or
+recovery to finish and check `rproj watch status`.
+
+You can cancel through the final checks. Choose **Cancel** even with Activity
+collapsed, or press `Ctrl+C` in the CLI. Cancellation keeps the previous place
+and leaves Watch running. Once saving begins, wait for the result.
+If cleanup or recovery reports a leftover file, inspect it after Rojo stops.
+A `.previous` file may contain your last good place. Recover it or move it to
+safety before retrying.
+
 ### Projects
 
 Projects lists recognized folders directly beneath the configured projects root, plus the launch directory when it contains `rproj.toml` or `default.project.json`. It does not recurse or follow linked child directories. Malformed projects stay visible with warnings; missing or unreadable roots are reported without creating folders.
@@ -179,7 +243,7 @@ Choose System to follow Windows or select Light or Dark. Desktop saves changes
 automatically. Use **Retry** if a change could not be saved. Project tool changes
 still need review and confirmation in **Tools**.
 
-With Activity collapsed, successful checks and tests show a five-second notice.
+With Activity collapsed, successful checks, tests and builds show a five-second notice.
 Choose **View Activity** to see the output or dismiss the notice. You can turn
 success notices off in **Settings**. Failures still open Activity.
 
@@ -189,7 +253,7 @@ arrow keys to scroll through long lines or move between rows. Use `Page Up` and
 Press `Esc` in the output to collapse Activity and return focus to its button.
 
 **Overview** shows project counts, diagnostics and configuration files. Run Check,
-Test or Watch only for projects you trust. Open **Project actions** (the three dots)
+Test, Watch or Build only for projects you trust. Open **Project actions** (the three dots)
 to edit packages and capabilities, review upgrades or copy source. Returning Home
 keeps Watch with its original project. Stop Watch before changing that project's
 composition or configuration and before Machine Setup. Use `rproj watch` for
@@ -290,7 +354,7 @@ Required source mounts and the DataModel root are protected. Rojo validates the 
 
 - rproj asks before optional machine-level installation and project generation.
 - The project directory is created only after the final creation confirmation. Cancelling project choices leaves no project directory; if another process creates the destination while you answer, creation refuses to reuse it.
-- External command output is summarized; `--verbose` exposes the underlying commands and captured output.
+- Use `--verbose` for underlying commands and captured output. Build streams Rojo output by default.
 - Existing user-owned configuration is preserved where a command supports merging. Unreadable configuration is refused rather than replaced.
 - The current implementation targets Windows. Cross-platform support is not claimed.
 - rproj is a development orchestrator, not a package registry, build system, game framework, or Roblox Studio replacement.
