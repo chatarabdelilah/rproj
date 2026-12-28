@@ -83,8 +83,11 @@ pub fn synced(output: &Path, source: &Path) -> bool {
 }
 
 /// A separate project can still sync files restored by Watch or Test.
+/// The caller supplies the canonical root. Each direct child may itself
+/// be a junction, or may not have been created yet.
 pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
     use crate::Realm;
+    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
     [Realm::Shared, Realm::Server, Realm::Dev]
         .iter()
         .map(|realm| project.join(realm.directory()))
@@ -98,7 +101,7 @@ pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
             .iter()
             .map(|name| project.join(name)),
         )
-        .any(|path| mounts.iter().any(|m| synced(&path, m) || synced(m, &path)))
+        .any(|path| overlaps(&path) || path.canonicalize().is_ok_and(|target| overlaps(&target)))
 }
 
 #[derive(Clone, Copy)]

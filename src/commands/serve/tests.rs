@@ -414,7 +414,27 @@ fn background() {
     failure(&mut command(&start), "Another rproj Serve");
     fs::write(&record, &original).unwrap();
     success(&mut command(&status), "Serving");
-    success(&mut command(&stop), "Stopped Serve");
+    // Block the Stopping write until the owned listener has been released.
+    let barrier = fs::File::create(storage.join("delay-status")).unwrap();
+    barrier.lock().unwrap();
+    let mut stopping = command(&stop)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while TcpListener::bind(("127.0.0.1", selected)).is_err() {
+        assert!(
+            Instant::now() < deadline,
+            "Shutdown waited on the status write"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(stopping.try_wait().unwrap().is_none());
+    drop(barrier);
+    let output = stopping.wait_with_output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Stopped Serve"));
     let replacement = TcpListener::bind(("127.0.0.1", selected)).unwrap();
     success(&mut command(&stop), "Stopped Serve");
     fs::write(&record, original).unwrap();
@@ -441,6 +461,22 @@ fn background() {
     failure(&mut command(&stop), "Serve failed");
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
     fs::remove_file(f.root.join("exit-listener")).unwrap();
+    success(&mut command(&start), "Serving");
+    fs::write(f.root.join("close-listener"), "").unwrap();
+    // Read the file directly. No control request may trigger this probe.
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        let last = session::read::<session::Record>(&storage, "session.json")
+            .unwrap()
+            .unwrap();
+        if last.session.state == State::Failed {
+            assert!(last.session.message.contains("disappeared"));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    fs::remove_file(f.root.join("close-listener")).unwrap();
     fs::write(f.root.join("wally.toml"), MANIFEST).unwrap();
     failure(&mut command(&start), "Example");
     success(&mut command(&logs), "Example");
@@ -448,7 +484,20 @@ fn background() {
     fs::remove_file(f.root.join("wally.toml")).unwrap();
     fs::write(&record, "stale").unwrap();
     success(&mut command(&start), "Serving");
-    success(&mut command(&stop), "Stopped Serve");
+    // Deny replacement of the final log but allow status publication.
+    use std::os::windows::fs::OpenOptionsExt;
+    let _log = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(storage.join("background.json"))
+        .unwrap();
+    let stopped = success(&mut command(&stop), "Stopped Serve");
+    assert!(
+        stopped.contains("Recent output may be incomplete"),
+        "{stopped}"
+    );
+    success(&mut command(&status), "Cannot save Serve logs");
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
 }
 
 // Like the Watch lifecycle test, run the launcher from a normal Windows job.
@@ -584,6 +633,38 @@ fn preparation_checks_saved_mount_edits_and_pins_nested_projects() {
     assert!(fs::write(&project, &edit).is_err());
     drop(access);
     fs::write(&nested, edit).unwrap();
+    assert!(Access::new(&other.root).unwrap().serving());
+    fs::write(&nested, "{").unwrap();
+    assert!(Access::new(&other.root).unwrap().serving());
+    let unrelated = Fixture::new();
+    assert!(!Access::new(&unrelated.root).unwrap().serving());
+    fs::write(&nested, r#"{"tree":{}}"#).unwrap();
+    assert!(!Access::new(&other.root).unwrap().serving());
+}
+
+#[test]
+fn preparation_resolves_package_junctions() {
+    let game = Fixture::new();
+    let other = Fixture::new();
+    let junction = other.root.join("Packages");
+    let target = game.root.join("src");
+    let made = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&junction)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    let mounts = [target.canonicalize().unwrap()];
+    let access = Access::new(&other.root).unwrap();
+    let publish = || {
+        compatibility::Gate::start(&game.root)
+            .unwrap()
+            .publish(&game.root.join(PROJECT_FILE), &mounts)
+    };
+    assert!(publish().is_err());
+    drop(access);
+    let _active = publish().unwrap();
     assert!(Access::new(&other.root).unwrap().serving());
 }
 

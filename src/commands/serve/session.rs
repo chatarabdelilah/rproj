@@ -98,6 +98,12 @@ impl Record {
     }
 
     pub fn publish(&mut self, root: &Path, state: State) -> Result<()> {
+        #[cfg(test)]
+        if state == State::Stopping
+            && let Ok(barrier) = File::open(root.join("delay-status"))
+        {
+            barrier.lock_shared()?;
+        }
         self.session.state = state;
         if matches!(state, State::Stopped | State::Failed) {
             self.token.clear();

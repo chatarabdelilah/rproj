@@ -66,6 +66,13 @@ impl Owner<'_> {
     fn publish(&mut self, state: State) -> Result<()> {
         self.record.session.state = state;
         let output = self.output.snapshot(self.storage, &self.record.session);
+        if let Err(error) = &output {
+            let message = &mut self.record.session.message;
+            if !message.is_empty() {
+                message.push('\n');
+            }
+            message.push_str(&format!("{error:#} Recent output may be incomplete."));
+        }
         self.record.publish(self.storage, state)?;
         output
     }
@@ -133,7 +140,7 @@ struct Prepared {
     rojo: PathBuf,
     status: Status,
     sources: Vec<fs::File>,
-    reservation: Result<fs::File>,
+    reservation: Result<compatibility::Active>,
 }
 
 async fn run_owner(
@@ -396,10 +403,17 @@ async fn launch(
     }
     let result = supervise(owner, child.as_mut(), status, selection, sources).await;
     // Terminate only through the job we created. A cached PID never authorizes a kill.
+    // Initiate termination before any potentially blocking status write.
+    let killing = child
+        .start_kill()
+        .context("Cannot stop the Serve process tree.");
+    let stopping = if result.is_ok() {
+        owner.publish(State::Stopping)
+    } else {
+        Ok(())
+    };
     let shutdown = async {
-        child
-            .start_kill()
-            .context("Cannot stop the Serve process tree.")?;
+        killing?;
         child
             .wait()
             .await
@@ -427,6 +441,7 @@ async fn launch(
     let drained = owner.output.finish().await;
     stopped.context("Timed out waiting for Serve shutdown.")??;
     result?;
+    stopping?;
     drained
 }
 
@@ -451,6 +466,7 @@ async fn supervise(
     )?;
     let launched = listener::created(&launcher)?;
     let mut startup = Some(sources);
+    let mut verified = Instant::now();
     loop {
         owner
             .output
@@ -473,6 +489,19 @@ async fn supervise(
                 process.WaitForSingleObject(Some(0))? == winsafe::co::WAIT::TIMEOUT,
                 "The Rojo listener on {address} exited. Check Rojo output and retry Serve."
             );
+            // A live process can lose its socket without exiting. A failed
+            // observation alone never authorizes ending a healthy session.
+            if verified.elapsed() >= Duration::from_secs(5) {
+                if let Ok(Ok(actual)) =
+                    tokio::time::timeout(Duration::from_secs(1), listener::owner(address)).await
+                {
+                    ensure!(
+                        actual == Some(process.GetProcessId()?),
+                        "The verified Rojo listener on {address} disappeared. Check the logs and restart manually."
+                    );
+                }
+                verified = Instant::now();
+            }
             if owner.record.control(&mut owner.pipe, Some(process)).await? {
                 break;
             }
@@ -496,7 +525,6 @@ async fn supervise(
                     break result?;
                 }
                 if owner.record.control(&mut owner.pipe, None).await? {
-                    owner.publish(State::Stopping)?;
                     return Ok(None);
                 }
             };
@@ -506,6 +534,7 @@ async fn supervise(
                     .context("Cannot verify the listener's process tree. If using nested launchers, retry with Rojo directly on PATH.")),
                 listener::State::Owned(process) => {
                     server = Some(process);
+                    verified = Instant::now();
                     drop(startup.take());
                     owner.publish(State::Serving)?;
                     if !owner.background() {
@@ -523,6 +552,5 @@ async fn supervise(
             break;
         }
     }
-    owner.publish(State::Stopping)?;
     Ok(server)
 }

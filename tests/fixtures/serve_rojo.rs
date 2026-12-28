@@ -23,9 +23,14 @@ fn main() {
                 thread::sleep(Duration::from_millis(10));
             }
         }
-        let _listener = TcpListener::bind(("127.0.0.1", args[1].parse::<u16>().unwrap())).unwrap();
+        let listener = TcpListener::bind(("127.0.0.1", args[1].parse::<u16>().unwrap())).unwrap();
         println!("Fixture listener on {}", args[1]);
         for _ in 0..450 {
+            if std::path::Path::new("close-listener").exists() {
+                drop(listener);
+                thread::sleep(Duration::from_secs(45));
+                return;
+            }
             if std::path::Path::new("exit-listener").exists() {
                 eprintln!("Fixture listener exited");
                 return;

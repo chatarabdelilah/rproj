@@ -38,6 +38,16 @@ pub(super) struct Gate {
     live: PathBuf,
 }
 
+pub(super) struct Active {
+    _live: File,
+    _checked: File,
+}
+
+fn checked_path(dir: &Path, project: &Path) -> PathBuf {
+    let id = blake3::hash(project.as_os_str().as_encoded_bytes()).to_hex();
+    dir.join(format!("{id}.checked"))
+}
+
 impl Gate {
     fn open(root: &Path) -> Result<Self> {
         let dir = storage()?;
@@ -56,7 +66,7 @@ impl Gate {
         Ok(gate)
     }
 
-    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<File> {
+    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<Active> {
         let dir = storage()?;
         let _gate = outputs(&dir, None)?;
         for file in reservations(&dir, "preparing")? {
@@ -75,7 +85,14 @@ impl Gate {
         }
         let file = reserve(&self.live)?;
         serde_json::to_writer(&file, &(project, mounts))?;
-        Ok(file)
+        // Keep the original reservation immutable. Under outputs.lock,
+        // readers can also update the last verified mapping until Serve ends.
+        let checked = reserve_with_sharing(&checked_path(&dir, project), 3)?;
+        serde_json::to_writer(&checked, mounts)?;
+        Ok(Active {
+            _live: file,
+            _checked: checked,
+        })
     }
 }
 
@@ -99,12 +116,12 @@ fn outputs(dir: &Path, build: Option<&Control>) -> Result<File> {
 }
 
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
-// Only the live writer denies write sharing. An orphan left by power loss
+// Only the live writer denies delete sharing. An orphan left by power loss
 // opens successfully and is removed by closing that same handle. Never
 // follow a linked file when reclaiming an internal reservation.
 fn live(path: &Path) -> Result<bool> {
-    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
     match OpenOptions::new()
         .write(true)
         .custom_flags(DELETE_ON_CLOSE | OPEN_REPARSE_POINT)
@@ -118,6 +135,10 @@ fn live(path: &Path) -> Result<bool> {
 }
 
 fn reserve(path: &Path) -> Result<File> {
+    reserve_with_sharing(path, 1)
+}
+
+fn reserve_with_sharing(path: &Path, sharing: u32) -> Result<File> {
     anyhow::ensure!(
         !live(path)?,
         "Cannot reserve this path. Wait for the other operation to finish and retry."
@@ -125,7 +146,7 @@ fn reserve(path: &Path) -> Result<File> {
     OpenOptions::new()
         .write(true)
         .create_new(true)
-        .share_mode(1)
+        .share_mode(sharing)
         .custom_flags(DELETE_ON_CLOSE)
         .open(path)
         .context("Cannot reserve this path. Check local storage and retry.")
@@ -194,7 +215,7 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
     for file in reservations(dir, "active")? {
         let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
         check_operation(&mounts, Operation::Build(output))?;
-        let current = current_mounts(&project, pins)?;
+        let current = current_mounts(dir, &project, pins)?;
         check_operation(&current, Operation::Build(output))?;
     }
     Ok(())
@@ -202,10 +223,45 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 
 // A saved edit can change the mapping while Rojo is watching. Keep the
 // checked project and its nested project files stable through the write.
-fn current_mounts(project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
-    let (source, doc) = super::paths::document(project)?;
-    let current = super::paths::serve_mounts(project, &doc["tree"], pins, false)?;
-    pins.push(source);
+fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
+    let path = checked_path(dir, project);
+    let mut inspect = || -> Result<Vec<PathBuf>> {
+        let (source, doc) = super::paths::document(project)?;
+        pins.push(source);
+        super::paths::serve_mounts(project, &doc["tree"], pins, false)
+    };
+    // Older foreground owners have only the original reservation.
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return inspect(),
+        Err(e) => return Err(e.into()),
+    };
+    let previous = serde_json::from_reader::<_, Vec<PathBuf>>(file);
+    // Keep protecting the last verified mapping through a malformed save.
+    // Never ignore unsafe paths, a conflicting writer or cancellation.
+    let current = match inspect() {
+        Ok(current) => current,
+        Err(error)
+            if error
+                .downcast_ref::<serde_json::Error>()
+                .is_some_and(|e| !e.is_io())
+                || error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
+        {
+            return previous
+                .context("Cannot verify the last Serve mapping. Check the project and retry.");
+        }
+        Err(error) => return Err(error),
+    };
+    if previous.as_ref().ok() != Some(&current) {
+        let file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(path)?;
+        serde_json::to_writer(file, &current)?;
+    }
     Ok(current)
 }
 
@@ -235,7 +291,7 @@ impl Access {
             let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
             let overlaps =
                 |paths: &[PathBuf]| rproj_core::serve::overlaps_preparation(paths, &root);
-            active = overlaps(&mounts) || overlaps(&current_mounts(&project, &mut pins)?);
+            active = overlaps(&mounts) || overlaps(&current_mounts(&dir, &project, &mut pins)?);
         }
         if active {
             pins.clear();
