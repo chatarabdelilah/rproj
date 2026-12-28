@@ -1,0 +1,236 @@
+//! The owner lock excludes a second session. A shorter project gate closes
+//! the race between starting Serve and checking a conflicting operation.
+//! Only the live owner holds the delete-on-close list of synced paths.
+use std::{
+    fs::{self, File, OpenOptions},
+    io::ErrorKind,
+    os::windows::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result};
+use rproj_core::{
+    build::Control,
+    serve::{Operation, check_operation},
+};
+
+use crate::background_watch::windows::{open_lock, private_directory};
+
+fn storage() -> Result<PathBuf> {
+    #[cfg(test)]
+    let path = {
+        thread_local! { static TEMP: tempfile::TempDir = tempfile::tempdir().unwrap(); }
+        std::env::var_os("RPROJ_TEST_SERVE_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| TEMP.with(|dir| dir.path().to_owned()))
+            .join("serve")
+    };
+    #[cfg(not(test))]
+    let path = crate::config::GlobalConfig::dirs()?
+        .data_local_dir()
+        .join("serve");
+    private_directory(&path)?;
+    Ok(path)
+}
+
+pub(super) fn owner() -> Result<File> {
+    let owner = open_lock(&storage()?, "owner.lock")?;
+    owner.try_lock().context("Another rproj Serve session is active or starting. Press Ctrl+C in its original terminal before starting another.")?;
+    Ok(owner)
+}
+
+pub(super) struct Gate {
+    lock: File,
+    live: PathBuf,
+}
+
+impl Gate {
+    fn open(root: &Path) -> Result<Self> {
+        let dir = storage()?;
+        let identity = crate::path_identity::identity(&root.canonicalize()?, true)?
+            .context("Check the project folder and retry.")?;
+        let id = blake3::hash(identity.as_bytes()).to_hex();
+        Ok(Self {
+            lock: open_lock(&dir, &format!("{id}.lock"))?,
+            live: dir.join(format!("{id}.active")),
+        })
+    }
+
+    pub(super) fn start(root: &Path) -> Result<Self> {
+        let gate = Self::open(root)?;
+        gate.lock.try_lock().context("Wait for this project's build or dependency and configuration changes to finish before starting Serve.")?;
+        Ok(gate)
+    }
+
+    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<File> {
+        let dir = storage()?;
+        let _gate = outputs(&dir, None)?;
+        for file in reservations(&dir, "output")? {
+            let output: PathBuf = serde_json::from_reader(file)?;
+            anyhow::ensure!(
+                !mounts.iter().any(|m| rproj_core::serve::synced(&output, m)),
+                "Wait for Build to finish writing inside this project's synced paths."
+            );
+        }
+        let file = reserve(&self.live)?;
+        serde_json::to_writer(&file, &(project, mounts))?;
+        Ok(file)
+    }
+}
+
+// Build can target another project's sources. Serialize only the exchange of
+// reservations so unrelated builds and Serve can continue concurrently.
+fn outputs(dir: &Path, build: Option<&Control>) -> Result<File> {
+    let gate = open_lock(dir, "outputs.lock")?;
+    loop {
+        crate::interrupt::check()?;
+        if build.is_some_and(Control::cancelled) {
+            return Err(crate::interrupt::Cancelled.into());
+        }
+        match gate.try_lock() {
+            Ok(()) => return Ok(gate),
+            Err(fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+}
+
+const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+
+// Only the live writer denies write sharing. An orphan left by power loss
+// opens successfully and is removed by closing that same handle. Never
+// follow a linked file when reclaiming an internal reservation.
+fn live(path: &Path) -> Result<bool> {
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    match OpenOptions::new()
+        .write(true)
+        .custom_flags(DELETE_ON_CLOSE | OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) if e.raw_os_error() == Some(32) => Ok(true), // ERROR_SHARING_VIOLATION
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn reserve(path: &Path) -> Result<File> {
+    anyhow::ensure!(
+        !live(path)?,
+        "Cannot reserve this path. Wait for the other operation to finish and retry."
+    );
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .share_mode(1)
+        .custom_flags(DELETE_ON_CLOSE)
+        .open(path)
+        .context("Cannot reserve this path. Check local storage and retry.")
+}
+
+fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let internal = name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit());
+        if internal && path.extension().is_some_and(|ext| ext == extension) && live(&path)? {
+            match File::open(path) {
+                Ok(file) => files.push(file),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(files)
+}
+
+pub(crate) fn build_guard(output: &Path, control: &Control) -> Result<Vec<File>> {
+    let dir = storage()?;
+    let _gate = outputs(&dir, Some(control))?;
+    let mut pins = Vec::new();
+    check_output(&dir, output, &mut pins)?;
+    // Use Windows casing even for new files that cannot be canonicalized yet.
+    let mut key = winsafe::WString::from_str(output.to_string_lossy());
+    key.make_uppercase();
+    let id = blake3::hash(key.to_string().as_bytes()).to_hex();
+    let file = reserve(&dir.join(format!("{id}.output")))?;
+    serde_json::to_writer(&file, output)?;
+    pins.push(file);
+    Ok(pins)
+}
+
+// Serve may have started while Rojo was producing the temporary place.
+pub(crate) fn before_save(output: &Path, pins: &mut Vec<File>, control: &Control) -> Result<()> {
+    let dir = storage()?;
+    let _gate = outputs(&dir, Some(control))?;
+    check_output(&dir, output, pins)
+}
+
+fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
+    for file in reservations(dir, "active")? {
+        let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
+        check_operation(&mounts, Operation::Build(output))?;
+        // A saved edit can change the mapping while Rojo is watching.
+        let (source, doc) = super::paths::document(&project)?;
+        let current = super::paths::serve_mounts(&project, &doc["tree"], pins, false)?;
+        check_operation(&current, Operation::Build(output))?;
+        // Keep the checked mapping stable through staging and publication.
+        pins.push(source);
+    }
+    Ok(())
+}
+
+pub(crate) struct Access {
+    _gate: Gate,
+    active: bool,
+}
+
+impl Access {
+    pub(crate) fn new(root: &Path) -> Result<Self> {
+        let gate = Gate::open(root)?;
+        gate.lock
+            .try_lock_shared()
+            .context("Serve is starting for this project. Wait for startup and retry.")?;
+        let active = live(&gate.live)?;
+        Ok(Self {
+            _gate: gate,
+            active,
+        })
+    }
+
+    pub(crate) fn serving(&self) -> bool {
+        self.active
+    }
+}
+
+pub(crate) fn guard(root: &Path, operation: Operation<'_>) -> Result<Access> {
+    let access = Access::new(root)?;
+    if access.serving() {
+        check_operation(&[], operation)?;
+    }
+    Ok(access)
+}
+
+#[test]
+fn orphaned_reservations_cannot_block_a_new_session() {
+    let root = tempfile::tempdir().unwrap();
+    let gate = Gate::open(root.path()).unwrap();
+    fs::write(&gate.live, "incomplete").unwrap();
+    let output = gate.live.with_extension("output");
+    fs::write(&output, "incomplete").unwrap();
+    assert!(!Access::new(root.path()).unwrap().serving());
+    let owner = Gate::start(root.path())
+        .unwrap()
+        .publish(&root.path().join("default.project.json"), &[])
+        .unwrap();
+    assert!(!output.exists());
+    assert!(Access::new(root.path()).unwrap().serving());
+    drop(owner);
+    assert!(!gate.live.exists());
+}

@@ -124,7 +124,7 @@ pub(crate) fn with_unresponsive_fixture<R>(project: &Path, action: impl FnOnce()
     with_test_root(root.path(), action)
 }
 
-fn private_directory(path: &Path) -> Result<()> {
+pub(crate) fn private_directory(path: &Path) -> Result<()> {
     use std::os::windows::fs::MetadataExt;
     use windows_permissions::{
         LocalBox, SecurityDescriptor,
@@ -134,7 +134,7 @@ fn private_directory(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
     ensure!(
         fs::symlink_metadata(path)?.file_attributes() & 0x400 == 0,
-        "Watch storage cannot be a link"
+        "Session storage cannot be a link"
     );
     let sid = utilities::current_process_sid()?;
     let descriptor: LocalBox<SecurityDescriptor> = format!("D:P(A;OICI;FA;;;{sid})").parse()?;
@@ -150,7 +150,7 @@ fn private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn open_lock(root: &Path, name: &str) -> Result<File> {
+pub(crate) fn open_lock(root: &Path, name: &str) -> Result<File> {
     Ok(OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -494,6 +494,7 @@ thread_local! { static MUTATION_DEPTH: Cell<usize> = const { Cell::new(0) }; }
 
 pub(crate) struct MutationGuard {
     _lock: Option<File>,
+    _serve: Option<crate::commands::serve::Access>,
 }
 
 impl Drop for MutationGuard {
@@ -506,7 +507,18 @@ pub(crate) fn mutation_guard(
     project: Option<&Path>,
     allow_watching: bool,
 ) -> Result<MutationGuard> {
-    mutation_guard_inner(project, allow_watching, false)
+    let mut guard = mutation_guard_inner(project, allow_watching, false)?;
+    if !allow_watching && let Some(project) = project {
+        guard._serve = Some(crate::commands::serve::guard(
+            project,
+            rproj_core::serve::Operation::Configure,
+        )?);
+    }
+    Ok(guard)
+}
+
+pub(crate) fn foreground_watch_guard(project: &Path) -> Result<MutationGuard> {
+    mutation_guard_inner(Some(project), false, false)
 }
 
 pub(crate) fn creation_guard(project: &Path) -> Result<MutationGuard> {
@@ -546,7 +558,10 @@ fn mutation_guard_inner(
 ) -> Result<MutationGuard> {
     if MUTATION_DEPTH.with(|depth| depth.get() > 0) {
         MUTATION_DEPTH.with(|depth| depth.set(depth.get() + 1));
-        return Ok(MutationGuard { _lock: None });
+        return Ok(MutationGuard {
+            _lock: None,
+            _serve: None,
+        });
     }
     let root = root()?;
     private_directory(&root)?;
@@ -567,7 +582,10 @@ fn mutation_guard_inner(
         check_operation(&snapshot, same_project, allow_watching)?;
     }
     MUTATION_DEPTH.with(|depth| depth.set(1));
-    Ok(MutationGuard { _lock: Some(lock) })
+    Ok(MutationGuard {
+        _lock: Some(lock),
+        _serve: None,
+    })
 }
 
 fn check_operation(snapshot: &Snapshot, same_project: bool, allow_watching: bool) -> Result<()> {

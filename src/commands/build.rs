@@ -10,7 +10,7 @@ use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use rproj_core::build::{Consent, Control, Format, PROJECT_FILE, Request, SavedPlace};
 
 mod files;
-mod paths;
+pub(super) mod paths;
 mod worker;
 pub(crate) use worker::worker;
 #[cfg(test)]
@@ -94,10 +94,15 @@ fn execute(
         );
     }
     let path = paths::destination(root, &destination.path, &document["tree"])?;
+    let output = paths::resolved(&path)?;
+    let mut pins = super::serve::build_guard(&output, control)?;
     let _parents = paths::directories(path.parent().context("Choose an output folder.")?, true)?;
     let target = files::Target::claim(root, path, request.consent, records, desktop)?;
     check(control)?;
-    target.build(root, destination.format, control, desktop, run)
+    target.build(root, destination.format, control, desktop, |stage| {
+        run(stage)?;
+        super::serve::before_save(&output, &mut pins, control)
+    })
 }
 
 fn check(control: &Control) -> Result<()> {

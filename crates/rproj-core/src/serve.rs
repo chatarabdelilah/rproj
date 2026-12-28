@@ -1,0 +1,101 @@
+//! Foreground Rojo session choices and same-project compatibility.
+use std::{
+    net::{Ipv4Addr, SocketAddrV4},
+    num::NonZeroU16,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Debug)]
+pub struct Request {
+    pub project: PathBuf,
+    pub port: Option<NonZeroU16>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Status {
+    pub project: PathBuf,
+    pub address: SocketAddrV4,
+    pub overridden_address: Option<String>,
+}
+
+impl Request {
+    pub fn resolve(&self, document: &Value) -> Result<Status> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Settings {
+            serve_port: Option<u16>,
+            serve_address: Option<String>,
+        }
+        let settings: Settings = Settings::deserialize(document)
+            .context("Check \"servePort\" and \"serveAddress\" in the selected project.")?;
+        let port = self
+            .port
+            .map(NonZeroU16::get)
+            .or(settings.serve_port)
+            .unwrap_or(34872);
+        ensure!(
+            port != 0,
+            "Choose a port from 1 through 65535 with \"--port\"."
+        );
+        Ok(Status {
+            project: self.project.clone(),
+            address: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+            overridden_address: settings.serve_address.filter(|s| s != "127.0.0.1"),
+        })
+    }
+}
+
+/// Both paths must already have existing components and aliases resolved on Windows.
+pub fn synced(output: &Path, source: &Path) -> bool {
+    Path::new(&output.to_string_lossy().to_lowercase())
+        .starts_with(source.to_string_lossy().to_lowercase())
+}
+
+#[derive(Clone, Copy)]
+pub enum Operation<'a> {
+    Configure,
+    Restore,
+    Build(&'a Path),
+}
+
+pub fn check_operation(mounts: &[PathBuf], operation: Operation<'_>) -> Result<()> {
+    let reason = match operation {
+        Operation::Configure => "changing this project's configuration",
+        Operation::Restore => "restoring this project's dependencies",
+        Operation::Build(output) => {
+            if !mounts.iter().any(|source| synced(output, source)) {
+                return Ok(());
+            }
+            "building inside a synced path, or choose another output folder"
+        }
+    };
+    anyhow::bail!("Press Ctrl+C in the original Serve terminal before {reason}.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn effective_endpoint_uses_only_the_session_override_or_saved_port() {
+        let mut request = Request {
+            project: "Lobby Room.project.json".into(),
+            port: None,
+        };
+        assert_eq!(request.resolve(&json!({})).unwrap().address.port(), 34872);
+        assert!(request.resolve(&json!({"servePort": 0})).is_err());
+        assert!(request.resolve(&json!({"servePort": "other"})).is_err());
+        let saved = json!({"servePort": 4001,"serveAddress":"0.0.0.0"});
+        assert_eq!(request.resolve(&saved).unwrap().address.port(), 4001);
+        request.port = NonZeroU16::new(4002);
+        let status = request.resolve(&saved).unwrap();
+        assert_eq!(status.address.to_string(), "127.0.0.1:4002");
+        assert_eq!(status.overridden_address.as_deref(), Some("0.0.0.0"));
+        assert_eq!(status.project, request.project);
+    }
+}

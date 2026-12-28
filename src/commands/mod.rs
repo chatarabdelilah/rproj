@@ -10,6 +10,8 @@ pub mod new;
 pub mod project_composition;
 pub mod project_template;
 pub mod provision;
+#[cfg(windows)]
+pub(crate) mod serve;
 pub mod setup;
 pub mod test;
 pub mod updates;

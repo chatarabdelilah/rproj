@@ -283,7 +283,7 @@ pub(crate) fn refresh_sourcemap(project_dir: &Path, project_file: &str) -> Resul
     rojo::generate_sourcemap_from(project_dir, project_file)
 }
 
-fn packages_ready(project_dir: &Path, selected: &[String]) -> bool {
+pub(crate) fn packages_ready(project_dir: &Path, selected: &[String]) -> bool {
     packages_ready_from_manifest(project_dir, selected).unwrap_or(false)
 }
 
