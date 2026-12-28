@@ -9,7 +9,10 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rproj_core::serve::{Operation, check_operation};
+use rproj_core::{
+    build::Control,
+    serve::{Operation, check_operation},
+};
 
 use crate::background_watch::windows::{open_lock, private_directory};
 
@@ -61,7 +64,7 @@ impl Gate {
 
     pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<File> {
         let dir = storage()?;
-        let _gate = outputs(&dir)?;
+        let _gate = outputs(&dir, None)?;
         for file in reservations(&dir, "output")? {
             let output: PathBuf = serde_json::from_reader(file)?;
             anyhow::ensure!(
@@ -77,11 +80,21 @@ impl Gate {
 
 // Build can target another project's sources. Serialize only the exchange of
 // reservations so unrelated builds and Serve can continue concurrently.
-fn outputs(dir: &Path) -> Result<File> {
+fn outputs(dir: &Path, build: Option<&Control>) -> Result<File> {
     let gate = open_lock(dir, "outputs.lock")?;
-    gate.try_lock()
-        .context("Serve or Build is checking the output paths. Retry in one second.")?;
-    Ok(gate)
+    loop {
+        crate::interrupt::check()?;
+        if build.is_some_and(Control::cancelled) {
+            return Err(crate::interrupt::Cancelled.into());
+        }
+        match gate.try_lock() {
+            Ok(()) => return Ok(gate),
+            Err(fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(25))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
 }
 
 const DELETE_ON_CLOSE: u32 = 0x0400_0000;
@@ -137,12 +150,12 @@ fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
     Ok(files)
 }
 
-pub(crate) fn build_guard(output: &Path) -> Result<Vec<File>> {
+pub(crate) fn build_guard(output: &Path, control: &Control) -> Result<Vec<File>> {
     let dir = storage()?;
-    let _gate = outputs(&dir)?;
+    let _gate = outputs(&dir, Some(control))?;
     let mut pins = Vec::new();
     check_output(&dir, output, &mut pins)?;
-    let id = blake3::hash(output.as_os_str().as_encoded_bytes()).to_hex();
+    let id = blake3::hash(output.to_string_lossy().to_lowercase().as_bytes()).to_hex();
     let file = reserve(&dir.join(format!("{id}.output")))?;
     serde_json::to_writer(&file, output)?;
     pins.push(file);
@@ -150,9 +163,9 @@ pub(crate) fn build_guard(output: &Path) -> Result<Vec<File>> {
 }
 
 // Serve may have started while Rojo was producing the temporary place.
-pub(crate) fn before_save(output: &Path, pins: &mut Vec<File>) -> Result<()> {
+pub(crate) fn before_save(output: &Path, pins: &mut Vec<File>, control: &Control) -> Result<()> {
     let dir = storage()?;
-    let _gate = outputs(&dir)?;
+    let _gate = outputs(&dir, Some(control))?;
     check_output(&dir, output, pins)
 }
 

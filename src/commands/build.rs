@@ -95,13 +95,13 @@ fn execute(
     }
     let path = paths::destination(root, &destination.path, &document["tree"])?;
     let output = paths::resolved(&path)?;
-    let mut pins = super::serve::build_guard(&output)?;
+    let mut pins = super::serve::build_guard(&output, control)?;
     let _parents = paths::directories(path.parent().context("Choose an output folder.")?, true)?;
     let target = files::Target::claim(root, path, request.consent, records, desktop)?;
     check(control)?;
     target.build(root, destination.format, control, desktop, |stage| {
         run(stage)?;
-        super::serve::before_save(&output, &mut pins)
+        super::serve::before_save(&output, &mut pins, control)
     })
 }
 

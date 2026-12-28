@@ -207,9 +207,12 @@ fn preparation_and_active_mounts_are_project_scoped() {
     assert!(guard(&f.root, Operation::Configure).is_err());
     assert!(guard(&other.root, Operation::Configure).is_ok());
     let path = paths::resolved(&f.root.join("src/Game.rbxl")).unwrap();
-    assert!(build_guard(&path).is_err());
+    let control = rproj_core::build::Control::default();
+    assert!(build_guard(&path, &control).is_err());
     drop(active);
-    let mut pins = build_guard(&path).unwrap();
+    let mut pins = build_guard(&path, &control).unwrap();
+    assert!(build_guard(&path.with_file_name("game.rbxl"), &control).is_err());
+    build_guard(&path.with_file_name("other.rbxl"), &control).unwrap();
     let gate = compatibility::Gate::start(&other.root).unwrap();
     assert!(
         gate.publish(
@@ -233,7 +236,7 @@ fn preparation_and_active_mounts_are_project_scoped() {
         r#"{"tree":{"Shared":{"$path":"src"},"Again":{"$path":"nested.project.json"}}}"#,
     )
     .unwrap();
-    let error = before_save(&path, &mut pins).unwrap_err();
+    let error = before_save(&path, &mut pins, &control).unwrap_err();
     assert!(error.to_string().contains("synced path"), "{error:#}");
 }
 
@@ -250,13 +253,14 @@ fn nested_directory_projects_protect_external_and_missing_mounts() {
     let project = f.root.join(PROJECT_FILE);
     let gate = compatibility::Gate::start(&f.root).unwrap();
     let _active = gate.publish(&project, &[]).unwrap();
+    let control = rproj_core::build::Control::default();
     for folder in ["lobby", "removed"] {
         let output = paths::resolved(&f.root.join(folder).join("Game.rbxl")).unwrap();
-        let err = build_guard(&output).unwrap_err();
+        let err = build_guard(&output, &control).unwrap_err();
         assert!(err.to_string().contains("synced path"), "{err:#}");
     }
     let output = paths::resolved(&f.root.join("build/Game.rbxl")).unwrap();
-    build_guard(&output).unwrap();
+    build_guard(&output, &control).unwrap();
 }
 
 #[test]
