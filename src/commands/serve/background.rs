@@ -23,6 +23,7 @@ pub(super) async fn start(root: &Path, options: ServeOptions) -> Result<()> {
     let _gate = session::starting(root)?;
     drop(session::owner(root)?);
     let id = random_token()?;
+    let _handoff = compatibility::handoff(root, &id)?;
     let payload = serde_json::to_string(&(&id, options.project, options.port))?;
     let exe = std::env::current_exe()?;
     let child = detached::launch(&exe, &[INTERNAL, &payload])
@@ -30,7 +31,7 @@ pub(super) async fn start(root: &Path, options: ServeOptions) -> Result<()> {
     let started = Instant::now();
     loop {
         let exit = detached::exit_code(&child)?;
-        if let Some(session) = session::cached(root, &id).ok().flatten() {
+        if let Some(session) = session::cached_session(root, &id).ok().flatten() {
             match session.state {
                 State::Serving => {
                     if let Some(live) = session::current(root, false).await?

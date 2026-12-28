@@ -245,6 +245,30 @@ fn foreground() {
 }
 
 #[test]
+fn interrupted_starter_cannot_launch_after_stop() {
+    let f = Fixture::new();
+    let root = f.storage.join("serve");
+    fs::create_dir_all(&root).unwrap();
+    let id = random_token().unwrap();
+    let gate = session::starting(&root).unwrap();
+    let handoff = compatibility::handoff(&root, &id).unwrap();
+    compatibility::verify_handoff(&root, &id).unwrap();
+    // Simulate exit between CreateProcess and the worker taking owner.lock.
+    drop((handoff, gate));
+    let runtime = runtime().unwrap();
+    runtime.block_on(session::show(&root, true)).unwrap();
+    let options = ServeOptions {
+        project: Some(f.root.join(PROJECT_FILE)),
+        port: None,
+    };
+    let err = runtime
+        .block_on(serve(&root, id, Mode::Background, options))
+        .unwrap_err();
+    assert!(err.to_string().contains("starter exited"), "{err:#}");
+    assert!(!root.join("session.json").exists());
+}
+
+#[test]
 fn background() {
     if outside("background") {
         return;
@@ -270,6 +294,29 @@ fn background() {
     let status = ["serve", "status"];
     let logs = ["serve", "logs"];
     let stop = ["serve", "stop"];
+    // Hold the real output reservation through the entire Stop. The owner
+    // must keep servicing its pipe without depending on the lock's release.
+    let storage = f.storage.join("serve");
+    fs::create_dir_all(&storage).unwrap();
+    let outputs = crate::background_watch::windows::open_lock(&storage, "outputs.lock").unwrap();
+    outputs.try_lock().unwrap();
+    let blocked = command(&start)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !storage.join("session.json").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "Serve did not publish its starting session"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    success(&mut command(&status), "Starting Serve");
+    success(&mut command(&stop), "Stopped Serve");
+    assert!(!blocked.wait_with_output().unwrap().status.success());
+    drop(outputs);
     let starter = command(&start)
         .env("SLOW_SERVE", "1")
         .stdout(Stdio::piped())
@@ -431,13 +478,26 @@ fn preparation_and_active_mounts_are_project_scoped() {
     use rproj_core::serve::Operation;
     let f = Fixture::new();
     let other = Fixture::new();
+    let packages = paths::resolved(&f.root.join("Packages/Example")).unwrap();
+    let mounts = [packages];
     crate::background_watch::with_unresponsive_fixture(&f.root, || {
-        assert!(crate::background_watch::windows::serve_guard(&f.root).is_err());
-        assert!(crate::background_watch::windows::serve_guard(&other.root).is_ok());
+        use crate::background_watch::windows::serve_guard;
+        assert!(serve_guard(&f.root, &[]).is_err());
+        assert!(serve_guard(&other.root, &[]).is_ok());
+        assert!(serve_guard(&other.root, &mounts).is_err());
     });
     let access = Access::new(&f.root).unwrap();
     assert!(compatibility::Gate::start(&f.root).is_err());
+    let publish_other = || {
+        compatibility::Gate::start(&other.root)
+            .unwrap()
+            .publish(&other.root.join(PROJECT_FILE), &mounts)
+    };
+    assert!(publish_other().is_err());
     drop(access);
+    let other_active = publish_other().unwrap();
+    assert!(Access::new(&f.root).unwrap().serving());
+    drop(other_active);
     let gate = compatibility::Gate::start(&f.root).unwrap();
     assert!(Access::new(&f.root).is_err());
     let active = gate.publish(&f.root.join(PROJECT_FILE), &[]).unwrap();

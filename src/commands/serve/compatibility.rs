@@ -59,6 +59,13 @@ impl Gate {
     pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<File> {
         let dir = storage()?;
         let _gate = outputs(&dir, None)?;
+        for file in reservations(&dir, "preparing")? {
+            let root: PathBuf = serde_json::from_reader(file)?;
+            anyhow::ensure!(
+                !rproj_core::serve::overlaps_preparation(mounts, &root),
+                "Wait for dependency preparation in a synced folder to finish before starting Serve."
+            );
+        }
         for file in reservations(&dir, "output")? {
             let output: PathBuf = serde_json::from_reader(file)?;
             anyhow::ensure!(
@@ -124,6 +131,23 @@ fn reserve(path: &Path) -> Result<File> {
         .context("Cannot reserve this path. Check local storage and retry.")
 }
 
+// Each starter holds a distinct delete-on-close reservation. A delayed worker
+// must have owner.lock before checking it, so losing the starter either cancels
+// the launch or leaves an already locked, visible owner.
+pub(super) fn handoff(root: &Path, id: &str) -> Result<File> {
+    reserve(&root.join(format!("{id}.handoff")))
+}
+
+pub(super) fn verify_handoff(root: &Path, id: &str) -> Result<()> {
+    anyhow::ensure!(
+        id.len() == 64
+            && id.bytes().all(|c| c.is_ascii_hexdigit())
+            && live(&root.join(format!("{id}.handoff")))?,
+        "The Serve starter exited before handing off ownership. Restart Serve manually."
+    );
+    Ok(())
+}
+
 fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
@@ -182,6 +206,7 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 
 pub(crate) struct Access {
     _gate: Gate,
+    _preparation: Option<File>,
     active: bool,
 }
 
@@ -191,9 +216,27 @@ impl Access {
         gate.lock
             .try_lock_shared()
             .context("Serve is starting for this project. Wait for startup and retry.")?;
-        let active = live(&gate.live)?;
+        let dir = storage()?;
+        let _outputs = outputs(&dir, None)?;
+        let root = root.canonicalize()?;
+        let mut active = live(&gate.live)?;
+        // A custom project in a different folder may sync this package tree.
+        // Reserve both directions, including foreground Watch and Test.
+        for file in reservations(&dir, "active")? {
+            let (_, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
+            active |= rproj_core::serve::overlaps_preparation(&mounts, &root);
+        }
+        let preparation = if active {
+            None
+        } else {
+            let id = crate::background_watch::windows::random_token()?;
+            let file = reserve(&dir.join(format!("{id}.preparing")))?;
+            serde_json::to_writer(&file, &root)?;
+            Some(file)
+        };
         Ok(Self {
             _gate: gate,
+            _preparation: preparation,
             active,
         })
     }

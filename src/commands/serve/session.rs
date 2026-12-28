@@ -132,8 +132,13 @@ impl Record {
         // Each client owns a fresh instance. Keep the name reserved across
         // connections without reusing pending reads from the previous peer.
         let mut client = std::mem::replace(pipe, self.listen(false)?);
-        // A failed status probe must not interrupt a healthy server. Only a
-        // successful lookup can establish that the pinned listener disappeared.
+        // Verify the live record before acting. Stop authorizes only the owned
+        // job and must still work when Windows cannot answer a status probe.
+        match timeout(Duration::from_secs(1), self.reply(&mut client)).await {
+            Ok(Ok(true)) => return Ok(true),
+            Ok(Ok(false)) => {}
+            _ => return Ok(false),
+        }
         if self.session.state == State::Serving {
             let process = listener.context("Missing Serve listener.")?;
             let address = self.session.address.context("Missing Serve address.")?;
@@ -148,24 +153,21 @@ impl Record {
                 "The verified Rojo listener on {address} disappeared. Check the logs and restart manually."
             );
         }
-        // A vanished or stalled client must never take down Rojo.
-        let stop = matches!(
-            timeout(Duration::from_secs(1), self.reply(&mut client)).await,
-            Ok(Ok(true))
-        );
-        Ok(stop)
+        let _ = timeout(POLL, client.write_u8(0)).await;
+        Ok(false)
     }
 
     async fn reply(&self, pipe: &mut NamedPipeServer) -> Result<bool> {
         pipe.write_all(self.fingerprint()?.as_bytes()).await?;
-        if pipe.read_u8().await? != 1 || self.session.mode != Mode::Background {
-            return Ok(false);
+        match pipe.read_u8().await? {
+            0 => return Ok(false),
+            1 => {}
+            _ => bail!("Unknown Serve request."),
         }
+        ensure!(self.session.mode == Mode::Background, "{FOREGROUND}");
         let mut token = [0; 64];
         pipe.read_exact(&mut token).await?;
-        if token != self.token.as_bytes() {
-            return Ok(false);
-        }
+        ensure!(token == self.token.as_bytes(), "Serve ownership changed.");
         pipe.write_u8(1).await?;
         Ok(true)
     }
@@ -193,6 +195,7 @@ impl Record {
             );
         } else {
             pipe.write_u8(0).await?;
+            ensure!(pipe.read_u8().await? == 0, "Serve did not confirm status.");
         }
         Ok(())
     }
@@ -232,8 +235,8 @@ pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> 
     if !locked {
         // A detached child may be on its way to acquiring owner.lock. Never
         // report the previous session as stopped during that handoff.
-        open_lock(root, "start.lock")?
-            .try_lock_shared()
+        let gate = open_lock(root, "start.lock")?;
+        gate.try_lock_shared()
             .context("Serve is starting. Run \"rproj serve status\" before retrying.")?;
         ensure!(!held(root)?, "Serve changed sessions. Retry the command.");
         let Some(mut record) =
@@ -266,10 +269,26 @@ pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> 
         let Some(next) = read::<Record>(root, RECORD)? else {
             break;
         };
-        if next.session.id != record.session.id || next.session == record.session {
+        if next.session.id != record.session.id
+            || next.session == record.session
+            || (next.token != record.token && !next.token.is_empty())
+        {
             break;
         }
         record = next;
+    }
+    // Closing the control pipe and releasing the owner lock are separate
+    // steps. Only accept a terminal record once ownership is released.
+    if matches!(record.session.state, State::Stopped | State::Failed) {
+        for _ in 0..6 {
+            if !held(root)?
+                && let Some(last) = cached_session(root, &record.session.id)?
+                && last == record.session
+            {
+                return Ok(Some(last));
+            }
+            sleep(POLL).await;
+        }
     }
     record.session.state = State::Unresponsive;
     record.session.message = UNRESPONSIVE.into();
@@ -315,7 +334,7 @@ pub(super) async fn show(root: &Path, stop: bool) -> Result<()> {
     }
 }
 
-pub(super) fn cached(root: &Path, id: &str) -> Result<Option<Session>> {
+pub(super) fn cached_session(root: &Path, id: &str) -> Result<Option<Session>> {
     Ok(read::<Record>(root, RECORD)?
         .map(|r| r.session)
         .filter(|s| s.id == id))
@@ -339,6 +358,36 @@ fn snapshots_remain_readable_during_replacement() {
         }
     });
     assert_eq!(read::<usize>(root, RECORD).unwrap(), Some(100));
+}
+
+#[test]
+fn status_preserves_a_terminal_result_published_during_contact() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let lock = owner(root).unwrap();
+    let mut record = Record::new(
+        random_token().unwrap(),
+        Mode::Background,
+        &root.join("test.project.json"),
+    )
+    .unwrap();
+    record.publish(root, State::Stopping).unwrap();
+    super::runtime().unwrap().block_on(async {
+        let pipe = record.listen(true).unwrap();
+        let path = root.to_path_buf();
+        let peer = tokio::spawn(async move {
+            pipe.connect().await.unwrap();
+            record.publish(&path, State::Stopped).unwrap();
+            drop(pipe);
+            sleep(POLL).await;
+            drop(lock);
+        });
+        assert_eq!(
+            current(root, false).await.unwrap().unwrap().state,
+            State::Stopped
+        );
+        peer.await.unwrap();
+    });
 }
 
 #[test]
@@ -370,14 +419,14 @@ fn unavailable_control_and_failed_shutdown_never_report_success() {
         assert!(owner(root).is_err());
         let mut pipe = record.listen(true).unwrap();
         let path = root.to_path_buf();
-        let peer = tokio::spawn(async move {
-            pipe.connect().await.unwrap();
-            assert!(record.reply(&mut pipe).await.unwrap());
-            record.session.message = "Fixture shutdown failure".into();
-            record.publish(&path, State::Failed).unwrap();
-        });
-        let err = show(root, true).await.unwrap_err();
-        peer.await.unwrap();
+        let client = tokio::spawn(async move { show(&path, true).await });
+        // Stop must authenticate even without a listener probe available.
+        while !record.control(&mut pipe, None).await.unwrap() {
+            assert!(!client.is_finished());
+        }
+        record.session.message = "Fixture shutdown failure".into();
+        record.publish(root, State::Failed).unwrap();
+        let err = client.await.unwrap().unwrap_err();
         assert!(
             err.to_string().contains("Fixture shutdown failure"),
             "{err:#}"

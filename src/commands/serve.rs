@@ -56,6 +56,7 @@ pub(crate) fn run(options: ServeOptions, action: Option<ServeCommand>) -> Result
 
 struct Owner<'a> {
     storage: &'a Path,
+    deadline: Instant,
     record: session::Record,
     pipe: tokio::net::windows::named_pipe::NamedPipeServer,
     output: output::Output,
@@ -88,6 +89,9 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         .then(|| session::starting(storage))
         .transpose()?;
     let _lock = session::owner(storage)?;
+    if mode == Mode::Background {
+        compatibility::verify_handoff(storage, &id)?;
+    }
     drop(gate);
     let selected = options
         .project
@@ -97,16 +101,16 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
     let record = session::Record::new(id, mode, &project)?;
     let mut owner = Owner {
         storage,
+        deadline: Instant::now() + Duration::from_secs(30),
         pipe: record.listen(true)?,
         record,
         output: output::Output::new(),
     };
-    owner.publish(State::Starting)?;
     let request = Request {
         project,
         port: options.port,
     };
-    let result = prepare(&mut owner, request, options.project.as_deref()).await;
+    let result = run_owner(&mut owner, request, options.project.as_deref()).await;
     if let Err(error) = &result {
         let message = &mut owner.record.session.message;
         if !message.is_empty() {
@@ -124,7 +128,80 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
     result
 }
 
-async fn prepare(owner: &mut Owner<'_>, request: Request, selection: Option<&Path>) -> Result<()> {
+struct Prepared {
+    rojo: PathBuf,
+    status: Status,
+    sources: Vec<fs::File>,
+    reservation: Result<fs::File>,
+}
+
+async fn run_owner(
+    owner: &mut Owner<'_>,
+    request: Request,
+    selection: Option<&Path>,
+) -> Result<()> {
+    owner.publish(State::Starting)?;
+    // Filesystem inspection and the output reservation can block. Service the
+    // pipe on this thread until preparation has released its guards or handed
+    // them back. A cancelled preparation must never launch a late server.
+    let selected = selection.map(Path::to_path_buf);
+    let background = owner.background();
+    let preparing = tokio::task::spawn_blocking(move || {
+        let inspect = || prepare(request, selected.as_deref(), background);
+        #[cfg(test)]
+        {
+            let root = PathBuf::from(std::env::var_os("RPROJ_TEST_SERVE_ROOT").unwrap());
+            crate::background_watch::with_test_root(&root.join("watch"), inspect)
+        }
+        #[cfg(not(test))]
+        inspect()
+    });
+    while !preparing.is_finished() {
+        if Instant::now() >= owner.deadline {
+            interrupt::request();
+            let _ = preparing.await;
+            bail!("Serve preparation timed out. Check for running builds and retry.");
+        }
+        if interrupt::requested() || owner.record.control(&mut owner.pipe, None).await? {
+            interrupt::request();
+            owner.publish(State::Stopping)?;
+            let _ = preparing.await;
+            return Ok(());
+        }
+    }
+    let prepared = preparing.await??;
+    let status = &prepared.status;
+    owner.record.session.address = Some(status.address);
+    if let Some(address) = &status.overridden_address {
+        owner.note(format!(
+            "Overriding \"serveAddress\" \"{address}\" with \"127.0.0.1\" for this session. The project file is unchanged. Run Rojo directly for network access."
+        ));
+    }
+    let _active = prepared.reservation?;
+    owner.publish(State::Starting)?;
+    if owner.record.control(&mut owner.pipe, None).await? {
+        return Ok(());
+    }
+    ensure!(
+        Instant::now() < owner.deadline,
+        "Serve preparation timed out. Check the project and retry."
+    );
+    let root = status
+        .project
+        .parent()
+        .context("Missing project directory.")?;
+    launch(
+        owner,
+        &prepared.rojo,
+        root,
+        status,
+        selection,
+        prepared.sources,
+    )
+    .await
+}
+
+fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Result<Prepared> {
     let project = request.project.as_path();
     ensure!(
         project
@@ -139,29 +216,25 @@ async fn prepare(owner: &mut Owner<'_>, request: Request, selection: Option<&Pat
         .parent()
         .context("Choose a saved Rojo project file.")?;
     let gate = compatibility::Gate::start(root)?;
-    let watch = crate::background_watch::windows::serve_guard(root)
-        .context("Wait for Watch preparation to finish before starting Serve.")?;
     let rojo = crate::steps::executable("rojo")
         .context("Rojo is missing. Restore Rojo on PATH and retry Serve.")?;
     let (source, document) = paths::document(project)?;
     let status = request.resolve(&document)?;
-    owner.record.session.address = Some(status.address);
     let mut sources = vec![source];
     let mounts = paths::serve_mounts(project, &document["tree"], &mut sources, true)?;
+    let _watch = crate::background_watch::windows::serve_guard(root, &mounts)
+        .context("Wait for Watch preparation to finish before starting Serve.")?;
     packages(root, &mounts)?;
-    if let Some(address) = &status.overridden_address {
-        owner.note(format!(
-            "Overriding \"serveAddress\" \"{address}\" with \"127.0.0.1\" for this session. The project file is unchanged. Run Rojo directly for network access."
-        ));
-    }
-    available(status.address, selection, owner.background())?;
-    let _active = gate.publish(project, &mounts)?;
-    drop(watch);
-    owner.publish(State::Starting)?;
-    if owner.record.control(&mut owner.pipe, None).await? {
-        return Ok(());
-    }
-    launch(owner, &rojo, root, &status, selection, sources).await
+    // Report a busy port before waiting for a Build reservation. Keep the
+    // selected address and override guidance even on a failed reservation.
+    let reservation = available(status.address, selection, background)
+        .and_then(|()| gate.publish(project, &mounts));
+    Ok(Prepared {
+        rojo,
+        status,
+        sources,
+        reservation,
+    })
 }
 
 fn packages(root: &Path, mounts: &[PathBuf]) -> Result<()> {
@@ -361,7 +434,6 @@ async fn supervise(
         leader,
     )?;
     let launched = listener::created(&launcher)?;
-    let started = Instant::now();
     let mut startup = Some(sources);
     loop {
         owner
@@ -396,7 +468,7 @@ async fn supervise(
                     break listener::State::Waiting;
                 }
                 ensure!(
-                    started.elapsed() < Duration::from_secs(30),
+                    Instant::now() < owner.deadline,
                     "Cannot verify Rojo listening on {address}. Check the tool and project before retrying."
                 );
                 if let Ok(result) =

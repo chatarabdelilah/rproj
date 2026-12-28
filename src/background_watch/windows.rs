@@ -521,8 +521,8 @@ pub(crate) fn foreground_watch_guard(project: &Path) -> Result<MutationGuard> {
     mutation_guard_inner(Some(project), false, Scope::Existing)
 }
 
-pub(crate) fn serve_guard(project: &Path) -> Result<MutationGuard> {
-    mutation_guard_inner(Some(project), true, Scope::Serve)
+pub(crate) fn serve_guard(project: &Path, mounts: &[PathBuf]) -> Result<MutationGuard> {
+    mutation_guard_inner(Some(project), true, Scope::Serve(mounts))
 }
 
 pub(crate) fn creation_guard(project: &Path) -> Result<MutationGuard> {
@@ -555,16 +555,16 @@ fn creation_identity(project: &Path) -> Result<PathBuf> {
     }
 }
 
-enum Scope {
+enum Scope<'a> {
     Existing,
     Creation,
-    Serve,
+    Serve(&'a [PathBuf]),
 }
 
 fn mutation_guard_inner(
     project: Option<&Path>,
     allow_watching: bool,
-    scope: Scope,
+    scope: Scope<'_>,
 ) -> Result<MutationGuard> {
     if MUTATION_DEPTH.with(|depth| depth.get() > 0) {
         MUTATION_DEPTH.with(|depth| depth.set(depth.get() + 1));
@@ -589,9 +589,10 @@ fn mutation_guard_inner(
             }
             Some(project) => fs::canonicalize(project)? == snapshot.project,
         };
-        // Serve does no restoration. Preparation of another project's inputs
-        // cannot change the selected project while its Serve gate is held.
-        if same_project || !matches!(scope, Scope::Serve) {
+        // A selected file can mount another project's package directories.
+        let independent = matches!(scope, Scope::Serve(mounts) if !same_project
+            && !rproj_core::serve::overlaps_preparation(mounts, &snapshot.project));
+        if !independent {
             check_operation(&snapshot, same_project, allow_watching)?;
         }
     }

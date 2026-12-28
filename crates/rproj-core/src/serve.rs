@@ -82,6 +82,25 @@ pub fn synced(output: &Path, source: &Path) -> bool {
         .starts_with(source.to_string_lossy().to_lowercase())
 }
 
+/// A separate project can still sync files restored by Watch or Test.
+pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
+    use crate::Realm;
+    [Realm::Shared, Realm::Server, Realm::Dev]
+        .iter()
+        .map(|realm| project.join(realm.directory()))
+        .chain(
+            [
+                "wally.lock",
+                "sourcemap.json",
+                "jest.project.json",
+                "jest.config.json",
+            ]
+            .iter()
+            .map(|name| project.join(name)),
+        )
+        .any(|path| mounts.iter().any(|m| synced(&path, m) || synced(m, &path)))
+}
+
 #[derive(Clone, Copy)]
 pub enum Operation<'a> {
     Configure,
