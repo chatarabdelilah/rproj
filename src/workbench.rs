@@ -266,7 +266,7 @@ fn catalog_entries() -> Result<Vec<rproj_core::catalog::CatalogEntry>> {
     rproj_core::catalog::browser::package_entries()
 }
 
-fn run_check(project: &Path) -> Result<()> {
+pub(crate) fn run_check(project: &Path) -> Result<()> {
     ensure!(
         project.join(".lute/check.luau").is_file(),
         "No .lute/check.luau quality script in this project"

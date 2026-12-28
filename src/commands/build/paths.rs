@@ -56,9 +56,26 @@ pub(super) fn project(root: &Path) -> Result<(File, Value)> {
 }
 
 pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
-    let mut file = OpenOptions::new()
+    let file = open_document(path, true)?;
+    let value = parse_document(path, &file)?;
+    Ok((file, value))
+}
+
+// Keep even a malformed mapping stable if the caller needs to fall back
+// to the last verified paths while a conflicting operation runs.
+pub(crate) fn serve_document(path: &Path, pins: Option<&mut Vec<File>>) -> Result<Value> {
+    let file = open_document(path, pins.is_some())?;
+    let result = parse_document(path, &file);
+    if let Some(pins) = pins {
+        pins.push(file);
+    }
+    result
+}
+
+fn open_document(path: &Path, pin: bool) -> Result<File> {
+    OpenOptions::new()
         .read(true)
-        .share_mode(1)
+        .share_mode(if pin { 1 } else { 7 })
         .custom_flags(0x0020_0000)
         .open(path)
         .with_context(|| {
@@ -66,15 +83,33 @@ pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
                 "Check \"{}\" and close any writer before retrying.",
                 path.display()
             )
-        })?;
-    let document: Value = serde_json::from_reader(&mut file)
+        })
+}
+
+fn parse_document(path: &Path, file: &File) -> Result<Value> {
+    let document: Value = serde_json::from_reader(file)
         .with_context(|| format!("Fix the JSON in \"{}\" and retry.", path.display()))?;
-    ensure!(
-        document["tree"].is_object(),
-        "Add a valid \"tree\" to \"{}\".",
-        path.display()
-    );
-    Ok((file, document))
+    if !document["tree"].is_object() {
+        return Err(<serde_json::Error as serde::de::Error>::custom(format!(
+            "Add a valid \"tree\" to \"{}\".",
+            path.display()
+        ))
+        .into());
+    }
+    Ok(document)
+}
+
+#[test]
+fn passive_observation_allows_editor_writes_and_replacements() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(PROJECT_FILE);
+    fs::write(&path, "{}").unwrap();
+    let _observing = open_document(&path, false).unwrap();
+    fs::write(&path, r#"{"tree":{}}"#).unwrap();
+    fs::rename(&path, temp.path().join("old.project.json")).unwrap();
+    fs::write(&path, r#"{"tree":{}}"#).unwrap();
+    let _guarded = open_document(&path, true).unwrap();
+    assert!(fs::write(&path, "{}").is_err());
 }
 
 // Resolve existing spellings (including DOS short names) before comparing the
@@ -107,7 +142,7 @@ pub(crate) fn resolved(path: &Path) -> Result<PathBuf> {
 
 pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<PathBuf> {
     let resolved_output = resolved(output)?;
-    for source in mounts(root, tree, true)? {
+    for source in mounts(root, tree, true, &mut false)? {
         ensure!(
             !rproj_core::serve::synced(&resolved_output, &source),
             "Choose a place outside the Rojo source path \"{}\".",
@@ -137,9 +172,14 @@ pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<Pa
     Ok(PathBuf::from(drive))
 }
 
-fn mounts(root: &Path, tree: &Value, require_sources: bool) -> Result<Vec<PathBuf>> {
+fn mounts(
+    root: &Path,
+    tree: &Value,
+    require_sources: bool,
+    incomplete: &mut bool,
+) -> Result<Vec<PathBuf>> {
     let mut sources = Vec::new();
-    collect_mounts(root, &mut sources, tree, require_sources)?;
+    collect_mounts(root, &mut sources, tree, require_sources, incomplete)?;
     Ok(sources)
 }
 
@@ -149,19 +189,34 @@ fn mounts(root: &Path, tree: &Value, require_sources: bool) -> Result<Vec<PathBu
 pub(crate) fn serve_mounts(
     project: &Path,
     tree: &Value,
-    pins: &mut Vec<File>,
+    mut pins: Option<&mut Vec<File>>,
     require_sources: bool,
-) -> Result<Vec<PathBuf>> {
+    projects: &mut Vec<PathBuf>,
+) -> Result<(Vec<PathBuf>, bool)> {
+    let mut incomplete = false;
     let mut seen = std::collections::HashSet::from([project.canonicalize()?]);
     let mut sources = mounts(
         project.parent().context("Missing Serve project folder.")?,
         tree,
         require_sources,
+        &mut incomplete,
     )?;
     let mut pending = sources.clone();
     while let Some(path) = pending.pop() {
         crate::interrupt::check()?;
-        if !seen.insert(path.clone()) || !path.try_exists()? {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let is_project = path
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"));
+        if !path.try_exists()? {
+            // Editors can replace a document in separate delete and
+            // create operations. Keep watching the referenced pathname.
+            if is_project {
+                projects.push(path);
+                incomplete = true;
+            }
             continue;
         }
         if path.is_dir() {
@@ -180,23 +235,36 @@ pub(crate) fn serve_mounts(
             }
             continue;
         }
-        if !path
-            .file_name()
-            .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"))
-        {
+        if !is_project {
             continue;
         }
-        let (pin, doc) = document(&path)?;
-        pins.push(pin);
+        projects.push(path.clone());
+        let doc = match serve_document(&path, pins.as_deref_mut()) {
+            Ok(doc) => doc,
+            // A malformed child must not hide valid edits in its parent or
+            // siblings. Rechecks union these sources with the prior mapping.
+            Err(error) if !require_sources && malformed(&error) => {
+                incomplete = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let nested = mounts(
             path.parent().context("Missing nested project folder.")?,
             &doc["tree"],
             require_sources,
+            &mut incomplete,
         )?;
         pending.extend(nested.iter().cloned());
         sources.extend(nested);
     }
-    Ok(sources)
+    Ok((sources, incomplete))
+}
+
+pub(crate) fn malformed(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<serde_json::Error>()
+        .is_some_and(|e| !e.is_io())
 }
 
 fn collect_mounts(
@@ -204,6 +272,7 @@ fn collect_mounts(
     sources: &mut Vec<PathBuf>,
     node: &Value,
     require_sources: bool,
+    incomplete: &mut bool,
 ) -> Result<()> {
     let Some(node) = node.as_object() else {
         return Ok(());
@@ -211,10 +280,14 @@ fn collect_mounts(
     for (name, value) in node {
         if name == "$path" {
             let optional = value.get("optional");
-            let mount = optional
-                .unwrap_or(value)
-                .as_str()
-                .context("Fix \"$path\" in the selected Rojo project.")?;
+            let Some(mount) = optional.unwrap_or(value).as_str() else {
+                ensure!(
+                    !require_sources,
+                    "Fix \"$path\" in the selected Rojo project."
+                );
+                *incomplete = true;
+                continue;
+            };
             let source = resolved(&root.join(mount))?;
             ensure!(
                 !require_sources || optional.is_some() || source.try_exists()?,
@@ -222,7 +295,7 @@ fn collect_mounts(
             );
             sources.push(source);
         } else if !name.starts_with('$') {
-            collect_mounts(root, sources, value, require_sources)?;
+            collect_mounts(root, sources, value, require_sources, incomplete)?;
         }
     }
     Ok(())

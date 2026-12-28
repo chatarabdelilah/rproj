@@ -20,12 +20,12 @@ pub(super) enum State {
     Busy,
 }
 
-async fn owner(address: SocketAddrV4) -> Result<Option<u32>> {
+pub(super) async fn owner(address: SocketAddrV4) -> Result<Option<u32>> {
     // Use the system binary even when PATH contains only the tool shims.
     // The remote endpoint of a listener is invariant across Windows locales.
     let mut child = Command::new(Path::new(&GetSystemDirectory()?).join("netstat.exe"))
         .args(["-ano", "-p", "tcp"])
-        .creation_flags(windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP.0)
+        .creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -80,9 +80,11 @@ pub(super) async fn probe(address: SocketAddrV4, leader: u32, launched: u64) -> 
         let Some(parent) = parents.remove(&current) else {
             return Ok(State::Busy);
         };
-        let Ok(process) =
-            HPROCESS::OpenProcess(co::PROCESS::QUERY_LIMITED_INFORMATION, false, current)
-        else {
+        let Ok(process) = HPROCESS::OpenProcess(
+            co::PROCESS::QUERY_LIMITED_INFORMATION | co::PROCESS::SYNCHRONIZE,
+            false,
+            current,
+        ) else {
             return Ok(State::Busy);
         };
         let time = created(&process)?;
@@ -99,7 +101,9 @@ pub(super) async fn probe(address: SocketAddrV4, leader: u32, launched: u64) -> 
     // Keep the chain pinned and recheck the socket after probing it.
     if TcpStream::connect_timeout(&address.into(), Duration::from_millis(200)).is_ok()
         && owner(address).await? == Some(pid)
-        && handles.iter().all(|p| p.GetExitCodeProcess() == Ok(259))
+        && handles
+            .iter()
+            .all(|p| p.WaitForSingleObject(Some(0)) == Ok(co::WAIT::TIMEOUT))
     {
         return Ok(State::Owned(handles.swap_remove(0)));
     }

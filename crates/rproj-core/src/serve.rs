@@ -1,4 +1,4 @@
-//! Foreground Rojo session choices and same-project compatibility.
+//! Rojo session choices, live status and same-project compatibility.
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU16,
@@ -6,20 +6,47 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
     pub project: PathBuf,
     pub port: Option<NonZeroU16>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Status {
     pub project: PathBuf,
     pub address: SocketAddrV4,
     pub overridden_address: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    Foreground,
+    Background,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Starting,
+    Serving,
+    Stopping,
+    Stopped,
+    Failed,
+    Unresponsive,
+}
+
+/// A session may fail before the saved project yields an endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: String,
+    pub mode: Mode,
+    pub state: State,
+    pub project: PathBuf,
+    pub address: Option<SocketAddrV4>,
+    pub message: String,
 }
 
 impl Request {
@@ -55,6 +82,82 @@ pub fn synced(output: &Path, source: &Path) -> bool {
         .starts_with(source.to_string_lossy().to_lowercase())
 }
 
+/// Resolve the existing ancestor without creating the not-yet-owned suffix.
+pub fn creation_identity(project: &Path) -> Result<PathBuf> {
+    let mut ancestor = project;
+    let mut suffix = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(mut resolved) => {
+                for component in suffix.iter().rev() {
+                    resolved.push(component);
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                suffix.push(
+                    ancestor
+                        .file_name()
+                        .context("Creation path has no existing ancestor")?
+                        .to_owned(),
+                );
+                ancestor = ancestor.parent().context("Creation path has no parent")?;
+            }
+            Err(error) => return Err(error).context("Cannot resolve creation destination"),
+        }
+    }
+}
+
+fn overlaps_target(mounts: &[PathBuf], path: &Path) -> bool {
+    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
+    overlaps(path) || creation_identity(path).is_ok_and(|target| overlaps(&target))
+}
+
+/// A separate project can still sync files restored by Watch or Test.
+/// The caller supplies the canonical root. Each direct child may itself
+/// be a junction, or may not have been created yet.
+pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
+    use crate::Realm;
+    [Realm::Shared, Realm::Server, Realm::Dev]
+        .iter()
+        .map(|realm| project.join(realm.directory()))
+        .chain(
+            [
+                "wally.lock",
+                "sourcemap.json",
+                "jest.project.json",
+                "jest.config.json",
+            ]
+            .iter()
+            .map(|name| project.join(name)),
+        )
+        .any(|path| overlaps_target(mounts, &path))
+}
+
+/// Configure and Upgrade can change files outside the dependency trees.
+/// A custom project can mount an individual file or its parent directory.
+pub fn overlaps_configuration(mounts: &[PathBuf], project: &Path) -> bool {
+    [
+        "rproj.toml",
+        "wally.toml",
+        "rokit.toml",
+        "selene.toml",
+        "stylua.toml",
+        "default.project.json",
+        ".gitignore",
+        ".luaurc",
+        "tests/.luaurc",
+        ".vscode/settings.json",
+        ".github/workflows/ci.yml",
+        ".lute/check.luau",
+        "testez.yml",
+        "testez-companion.toml",
+    ]
+    .iter()
+    .map(|name| project.join(name))
+    .any(|path| overlaps_target(mounts, &path))
+}
+
 #[derive(Clone, Copy)]
 pub enum Operation<'a> {
     Configure,
@@ -73,7 +176,9 @@ pub fn check_operation(mounts: &[PathBuf], operation: Operation<'_>) -> Result<(
             "building inside a synced path, or choose another output folder"
         }
     };
-    anyhow::bail!("Press Ctrl+C in the original Serve terminal before {reason}.")
+    anyhow::bail!(
+        "Stop Serve before {reason}. Run \"rproj serve stop\" for background Serve or press Ctrl+C in the original Serve terminal."
+    )
 }
 
 #[cfg(test)]

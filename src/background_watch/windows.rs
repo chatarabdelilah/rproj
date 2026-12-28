@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use rproj_core::serve::creation_identity;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
@@ -17,7 +18,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 pub(super) mod tests;
 
 #[path = "detached.rs"]
-mod detached;
+pub(crate) mod detached;
 
 const PROTOCOL: u8 = 1;
 const MAX_MESSAGE: u64 = 16 * 1024;
@@ -175,7 +176,7 @@ fn acquire_shared(file: &File) -> Result<bool> {
     }
 }
 
-fn random_token() -> Result<String> {
+pub(crate) fn random_token() -> Result<String> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes)
         .map_err(|error| anyhow::anyhow!("OS randomness unavailable: {error}"))?;
@@ -227,7 +228,7 @@ fn metadata_with(root: &Path, read_only: bool) -> Result<Option<Snapshot>> {
     }
 }
 
-fn lock_state(root: &Path, writing: bool) -> Result<File> {
+pub(crate) fn lock_state(root: &Path, writing: bool) -> Result<File> {
     lock_state_with(root, writing, false)
 }
 
@@ -246,7 +247,7 @@ fn lock_state_with(root: &Path, writing: bool, read_only: bool) -> Result<File> 
         if Instant::now() >= deadline {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::WouldBlock,
-                "Watch session state is busy; retry the command",
+                "Session state is busy. Retry the command.",
             )
             .into());
         }
@@ -507,7 +508,7 @@ pub(crate) fn mutation_guard(
     project: Option<&Path>,
     allow_watching: bool,
 ) -> Result<MutationGuard> {
-    let mut guard = mutation_guard_inner(project, allow_watching, false)?;
+    let mut guard = mutation_guard_inner(project, allow_watching, Scope::Existing)?;
     if !allow_watching && let Some(project) = project {
         guard._serve = Some(crate::commands::serve::guard(
             project,
@@ -518,43 +519,27 @@ pub(crate) fn mutation_guard(
 }
 
 pub(crate) fn foreground_watch_guard(project: &Path) -> Result<MutationGuard> {
-    mutation_guard_inner(Some(project), false, false)
+    mutation_guard_inner(Some(project), false, Scope::Existing)
+}
+
+pub(crate) fn serve_guard(project: &Path, mounts: &[PathBuf]) -> Result<MutationGuard> {
+    mutation_guard_inner(Some(project), true, Scope::Serve(mounts))
 }
 
 pub(crate) fn creation_guard(project: &Path) -> Result<MutationGuard> {
-    mutation_guard_inner(Some(project), false, true)
+    mutation_guard_inner(Some(project), false, Scope::Creation)
 }
 
-// Resolve the existing ancestor without creating the not-yet-owned suffix.
-fn creation_identity(project: &Path) -> Result<PathBuf> {
-    let mut ancestor = project;
-    let mut suffix = Vec::new();
-    loop {
-        match fs::canonicalize(ancestor) {
-            Ok(mut resolved) => {
-                for component in suffix.iter().rev() {
-                    resolved.push(component);
-                }
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                suffix.push(
-                    ancestor
-                        .file_name()
-                        .context("Creation path has no existing ancestor")?
-                        .to_owned(),
-                );
-                ancestor = ancestor.parent().context("Creation path has no parent")?;
-            }
-            Err(error) => return Err(error).context("Cannot resolve creation destination"),
-        }
-    }
+enum Scope<'a> {
+    Existing,
+    Creation,
+    Serve(&'a [PathBuf]),
 }
 
 fn mutation_guard_inner(
     project: Option<&Path>,
     allow_watching: bool,
-    creating: bool,
+    scope: Scope<'_>,
 ) -> Result<MutationGuard> {
     if MUTATION_DEPTH.with(|depth| depth.get() > 0) {
         MUTATION_DEPTH.with(|depth| depth.set(depth.get() + 1));
@@ -573,13 +558,18 @@ fn mutation_guard_inner(
     {
         let same_project = match project {
             None => true,
-            Some(project) if creating => {
+            Some(project) if matches!(scope, Scope::Creation) => {
                 creation_identity(project)?.to_string_lossy().to_lowercase()
                     == snapshot.project.to_string_lossy().to_lowercase()
             }
             Some(project) => fs::canonicalize(project)? == snapshot.project,
         };
-        check_operation(&snapshot, same_project, allow_watching)?;
+        // A selected file can mount another project's package directories.
+        let independent = matches!(scope, Scope::Serve(mounts) if !same_project
+            && !rproj_core::serve::overlaps_preparation(mounts, &snapshot.project));
+        if !independent {
+            check_operation(&snapshot, same_project, allow_watching)?;
+        }
     }
     MUTATION_DEPTH.with(|depth| depth.set(1));
     Ok(MutationGuard {
@@ -682,7 +672,10 @@ fn start_at(root: &Path, project: &Path, exe: &Path) -> Result<Snapshot> {
 }
 
 pub(crate) fn internal_entry() -> Option<Result<()>> {
-    let mut args = std::env::args_os().skip(1);
+    internal(std::env::args_os().skip(1))
+}
+
+pub(crate) fn internal(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Result<()>> {
     if args.next().as_deref() != Some(std::ffi::OsStr::new(INTERNAL)) {
         return None;
     }
@@ -797,7 +790,12 @@ fn supervisor(root: &Path, project: &Path, nonce: String) -> Result<()> {
         .build()?;
     let result = runtime.block_on(async {
         let mut command = CommandWrap::with_new(std::env::current_exe()?, |command| {
-            command.arg(INTERNAL).arg("engine").arg(root).arg(project).env(NONCE, &snapshot.nonce)
+            #[cfg(not(test))]
+            command.arg(INTERNAL).arg("engine").arg(root).arg(project);
+            #[cfg(test)]
+            command.args(["--exact", "commands::serve::tests::background_worker", "--nocapture", "--skip"])
+                .arg(serde_json::to_string(&(INTERNAL, "engine", root, project)).unwrap());
+            command.env(NONCE, &snapshot.nonce)
                 .env(ENGINE_TOKEN, &engine_token).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         });
         command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0));
