@@ -50,17 +50,28 @@ pub(super) fn read<T: DeserializeOwned>(root: &Path, name: &str) -> Result<Optio
     Ok(Some(serde_json::from_slice(&bytes)?))
 }
 
+// A concurrent status probe holds a shared lock just long enough to inspect
+// the gate. Give it time to leave, without queuing a start behind a server.
+fn exclusive(file: File) -> Result<File> {
+    let deadline = Instant::now() + Duration::from_millis(100);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
 pub(super) fn owner(root: &Path) -> Result<File> {
-    let file = open_lock(root, "owner.lock")?;
-    file.try_lock().context("Another rproj Serve session is active or starting. Run \"rproj serve status\" for details.")?;
-    Ok(file)
+    exclusive(open_lock(root, "owner.lock")?).context("Another rproj Serve session is active or starting. Run \"rproj serve status\" for details.")
 }
 
 pub(super) fn starting(root: &Path) -> Result<File> {
-    let gate = open_lock(root, "start.lock")?;
-    gate.try_lock()
-        .context("Another rproj Serve session is starting. Run \"rproj serve status\".")?;
-    Ok(gate)
+    exclusive(open_lock(root, "start.lock")?)
+        .context("Another rproj Serve session is starting. Run \"rproj serve status\".")
 }
 
 fn held(root: &Path) -> Result<bool> {
@@ -338,6 +349,20 @@ pub(super) fn cached_session(root: &Path, id: &str) -> Result<Option<Session>> {
     Ok(read::<Record>(root, RECORD)?
         .map(|r| r.session)
         .filter(|s| s.id == id))
+}
+
+#[test]
+fn owner_survives_a_short_status_probe() {
+    let dir = tempfile::tempdir().unwrap();
+    let probe = open_lock(dir.path(), "owner.lock").unwrap();
+    probe.try_lock_shared().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(15));
+            drop(probe);
+        });
+        owner(dir.path()).unwrap();
+    });
 }
 
 #[test]

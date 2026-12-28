@@ -317,6 +317,27 @@ fn background() {
     success(&mut command(&stop), "Stopped Serve");
     assert!(!blocked.wait_with_output().unwrap().status.success());
     drop(outputs);
+    // Simulate an uninterruptible filesystem read. Stop must report the
+    // unconfirmed cleanup and let this worker exit before a manual retry.
+    let blocked = command(&start)
+        .env("RPROJ_TEST_STALLED_READ", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let reply = command(&status).output().unwrap();
+        if String::from_utf8_lossy(&reply.stdout).contains("Starting Serve") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{reply:?}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    failure(&mut command(&stop), "Cannot confirm cancellation");
+    assert!(!blocked.wait_with_output().unwrap().status.success());
+    assert!(Instant::now() < deadline);
+    success(&mut command(&logs), "Cannot confirm cancellation");
     let starter = command(&start)
         .env("SLOW_SERVE", "1")
         .stdout(Stdio::piped())
@@ -537,6 +558,33 @@ fn preparation_and_active_mounts_are_project_scoped() {
     .unwrap();
     let error = before_save(&path, &mut pins, &control).unwrap_err();
     assert!(error.to_string().contains("synced path"), "{error:#}");
+}
+
+#[test]
+fn preparation_checks_saved_mount_edits_and_pins_nested_projects() {
+    let game = Fixture::new();
+    let other = Fixture::new();
+    let project = game.root.join(PROJECT_FILE);
+    let nested = game.root.join("nested.project.json");
+    let _active = compatibility::Gate::start(&game.root)
+        .unwrap()
+        .publish(&project, &[])
+        .unwrap();
+    fs::write(
+        &project,
+        r#"{"tree":{"Nested":{"$path":"nested.project.json"}}}"#,
+    )
+    .unwrap();
+    fs::write(&nested, r#"{"tree":{"Shared":{"$path":"src"}}}"#).unwrap();
+    let access = Access::new(&other.root).unwrap();
+    assert!(!access.serving());
+    let edit =
+        serde_json::json!({"tree":{"Shared":{"$path":other.root.join("Packages")}}}).to_string();
+    assert!(fs::write(&nested, &edit).is_err());
+    assert!(fs::write(&project, &edit).is_err());
+    drop(access);
+    fs::write(&nested, edit).unwrap();
+    assert!(Access::new(&other.root).unwrap().serving());
 }
 
 #[test]

@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use rproj_core::serve::{Mode, Session};
+use rproj_core::serve::{Mode, Session, State};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -59,6 +59,7 @@ impl Tail {
 pub(super) struct Output {
     tail: Arc<Mutex<Tail>>,
     tasks: Vec<JoinHandle<Result<()>>>,
+    writer: Option<JoinHandle<Result<()>>>,
     last: Instant,
 }
 
@@ -67,6 +68,7 @@ impl Output {
         Self {
             tail: Default::default(),
             tasks: Vec::new(),
+            writer: None,
             last: Instant::now(),
         }
     }
@@ -91,9 +93,24 @@ impl Output {
         while let Some(i) = self.tasks.iter().position(JoinHandle::is_finished) {
             self.tasks.swap_remove(i).await??;
         }
-        if self.last.elapsed() >= Duration::from_millis(250) {
-            self.snapshot(root, session, false)?;
+        // Never queue a backlog behind a slow disk. Keep draining both
+        // streams into the same bounded tail while a snapshot is in flight.
+        if self.writer.as_ref().is_some_and(JoinHandle::is_finished) {
+            self.flush().await?;
+        }
+        if self.writer.is_none() && self.last.elapsed() >= Duration::from_millis(250) {
+            if let Some(log) = self.capture(session, false)? {
+                let path = root.to_owned();
+                self.writer = Some(tokio::task::spawn_blocking(move || log.save(&path)));
+            }
             self.last = Instant::now();
+        }
+        Ok(())
+    }
+
+    pub async fn flush(&mut self) -> Result<()> {
+        if let Some(writer) = self.writer.take() {
+            writer.await??;
         }
         Ok(())
     }
@@ -107,16 +124,30 @@ impl Output {
         Ok(())
     }
 
-    pub fn snapshot(&self, root: &Path, session: &Session, force: bool) -> Result<()> {
-        if session.mode == Mode::Foreground {
+    // At startup and after the writer is joined, persist even an empty log
+    // so the previous session's output cannot be mistaken for this one.
+    pub fn snapshot(&self, root: &Path, session: &Session) -> Result<()> {
+        // Include startup output at readiness unless a snapshot is already
+        // in flight. Never block an acknowledged Stop on a periodic write.
+        if self.writer.is_some() || session.state == State::Stopping {
             return Ok(());
+        }
+        if let Some(log) = self.capture(session, true)? {
+            log.save(root)?;
+        }
+        Ok(())
+    }
+
+    fn capture(&self, session: &Session, force: bool) -> Result<Option<Log>> {
+        if session.mode == Mode::Foreground {
+            return Ok(None);
         }
         let mut tail = self
             .tail
             .lock()
             .map_err(|_| anyhow::anyhow!("Cannot lock Serve output."))?;
         if !force && !tail.dirty {
-            return Ok(());
+            return Ok(None);
         }
         // Like Watch, do not replay terminal controls from an external tool.
         let text = String::from_utf8_lossy(tail.bytes.make_contiguous())
@@ -124,17 +155,48 @@ impl Output {
             .filter(|ch| !ch.is_control() || matches!(ch, '\n' | '\t'))
             .collect();
         tail.dirty = false;
-        drop(tail);
-        session::save(
-            root,
-            LOG,
-            &Log {
-                session: session.clone(),
-                text,
-            },
-        )
-        .context("Cannot save Serve logs. Check local storage.")
+        Ok(Some(Log {
+            session: session.clone(),
+            text,
+        }))
     }
+}
+
+impl Log {
+    fn save(&self, root: &Path) -> Result<()> {
+        session::save(root, LOG, self).context("Cannot save Serve logs. Check local storage.")
+    }
+}
+
+#[test]
+fn slow_snapshot_does_not_block_control_or_overwrite_final_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut record = session::Record::new(
+        crate::background_watch::windows::random_token().unwrap(),
+        Mode::Background,
+        root,
+    )
+    .unwrap();
+    record.session.state = State::Serving;
+    super::runtime().unwrap().block_on(async {
+        let mut output = Output::new();
+        let lock = crate::background_watch::windows::lock_state(root, true).unwrap();
+        output.tail.lock().unwrap().append(b"one");
+        output.last -= Duration::from_secs(1);
+        output.check(root, &record.session).await.unwrap();
+        output.tail.lock().unwrap().append(b"two");
+        output.last -= Duration::from_secs(1);
+        output.check(root, &record.session).await.unwrap();
+        assert!(!output.writer.as_ref().unwrap().is_finished());
+        drop(lock);
+        output.flush().await.unwrap();
+        record.session.state = State::Failed;
+        output.snapshot(root, &record.session).unwrap();
+        let log = session::read::<Log>(root, LOG).unwrap().unwrap();
+        assert_eq!(log.text, "onetwo");
+        assert_eq!(log.session, record.session);
+    });
 }
 
 #[test]

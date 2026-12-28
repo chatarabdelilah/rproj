@@ -194,19 +194,24 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
     for file in reservations(dir, "active")? {
         let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
         check_operation(&mounts, Operation::Build(output))?;
-        // A saved edit can change the mapping while Rojo is watching.
-        let (source, doc) = super::paths::document(&project)?;
-        let current = super::paths::serve_mounts(&project, &doc["tree"], pins, false)?;
+        let current = current_mounts(&project, pins)?;
         check_operation(&current, Operation::Build(output))?;
-        // Keep the checked mapping stable through staging and publication.
-        pins.push(source);
     }
     Ok(())
 }
 
+// A saved edit can change the mapping while Rojo is watching. Keep the
+// checked project and its nested project files stable through the write.
+fn current_mounts(project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
+    let (source, doc) = super::paths::document(project)?;
+    let current = super::paths::serve_mounts(project, &doc["tree"], pins, false)?;
+    pins.push(source);
+    Ok(current)
+}
+
 pub(crate) struct Access {
     _gate: Gate,
-    _preparation: Option<File>,
+    _pins: Vec<File>,
     active: bool,
 }
 
@@ -220,23 +225,29 @@ impl Access {
         let _outputs = outputs(&dir, None)?;
         let root = root.canonicalize()?;
         let mut active = live(&gate.live)?;
+        let mut pins = Vec::new();
         // A custom project in a different folder may sync this package tree.
         // Reserve both directions, including foreground Watch and Test.
         for file in reservations(&dir, "active")? {
-            let (_, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
-            active |= rproj_core::serve::overlaps_preparation(&mounts, &root);
+            if active {
+                break;
+            }
+            let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
+            let overlaps =
+                |paths: &[PathBuf]| rproj_core::serve::overlaps_preparation(paths, &root);
+            active = overlaps(&mounts) || overlaps(&current_mounts(&project, &mut pins)?);
         }
-        let preparation = if active {
-            None
+        if active {
+            pins.clear();
         } else {
             let id = crate::background_watch::windows::random_token()?;
             let file = reserve(&dir.join(format!("{id}.preparing")))?;
             serde_json::to_writer(&file, &root)?;
-            Some(file)
-        };
+            pins.push(file);
+        }
         Ok(Self {
             _gate: gate,
-            _preparation: preparation,
+            _pins: pins,
             active,
         })
     }

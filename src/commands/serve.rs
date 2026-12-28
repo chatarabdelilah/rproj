@@ -65,9 +65,7 @@ struct Owner<'a> {
 impl Owner<'_> {
     fn publish(&mut self, state: State) -> Result<()> {
         self.record.session.state = state;
-        let output = self
-            .output
-            .snapshot(self.storage, &self.record.session, true);
+        let output = self.output.snapshot(self.storage, &self.record.session);
         self.record.publish(self.storage, state)?;
         output
     }
@@ -111,6 +109,9 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         port: options.port,
     };
     let result = run_owner(&mut owner, request, options.project.as_deref()).await;
+    // Join the periodic writer even on failure. Never let a late write
+    // replace terminal output or escape this session's ownership.
+    let result = result.and(owner.output.flush().await);
     if let Err(error) = &result {
         let message = &mut owner.record.session.message;
         if !message.is_empty() {
@@ -146,30 +147,45 @@ async fn run_owner(
     // them back. A cancelled preparation must never launch a late server.
     let selected = selection.map(Path::to_path_buf);
     let background = owner.background();
-    let preparing = tokio::task::spawn_blocking(move || {
+    // A Windows filesystem call can stall even after cancellation. A dedicated
+    // thread lets this CLI process exit without waiting on Tokio's blocking
+    // pool. Only this owner can launch Rojo from the returned preparation.
+    let preparing = std::thread::Builder::new().spawn(move || {
         let inspect = || prepare(request, selected.as_deref(), background);
         #[cfg(test)]
         {
+            if std::env::var_os("RPROJ_TEST_STALLED_READ").is_some() {
+                std::thread::sleep(Duration::from_secs(30));
+            }
             let root = PathBuf::from(std::env::var_os("RPROJ_TEST_SERVE_ROOT").unwrap());
             crate::background_watch::with_test_root(&root.join("watch"), inspect)
         }
         #[cfg(not(test))]
         inspect()
-    });
+    })?;
     while !preparing.is_finished() {
-        if Instant::now() >= owner.deadline {
-            interrupt::request();
-            let _ = preparing.await;
-            bail!("Serve preparation timed out. Check for running builds and retry.");
-        }
-        if interrupt::requested() || owner.record.control(&mut owner.pipe, None).await? {
+        let expired = Instant::now() >= owner.deadline;
+        if expired || interrupt::requested() || owner.record.control(&mut owner.pipe, None).await? {
             interrupt::request();
             owner.publish(State::Stopping)?;
-            let _ = preparing.await;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while !preparing.is_finished() {
+                ensure!(
+                    Instant::now() < deadline,
+                    "Cannot confirm cancellation of Serve preparation. Check project storage before retrying."
+                );
+                owner.record.control(&mut owner.pipe, None).await?;
+            }
+            ensure!(
+                !expired,
+                "Serve preparation timed out. Check for running builds and retry."
+            );
             return Ok(());
         }
     }
-    let prepared = preparing.await??;
+    let prepared = preparing
+        .join()
+        .map_err(|_| anyhow::anyhow!("Serve preparation failed."))??;
     let status = &prepared.status;
     owner.record.session.address = Some(status.address);
     if let Some(address) = &status.overridden_address {
