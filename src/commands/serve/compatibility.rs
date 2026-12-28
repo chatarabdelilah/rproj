@@ -84,8 +84,30 @@ fn outputs(dir: &Path) -> Result<File> {
     Ok(gate)
 }
 
+const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+
+// Only the live writer denies write sharing. An orphan left by power loss
+// opens successfully and is removed by closing that same handle. Never
+// follow a linked file when reclaiming an internal reservation.
+fn live(path: &Path) -> Result<bool> {
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    match OpenOptions::new()
+        .write(true)
+        .custom_flags(DELETE_ON_CLOSE | OPEN_REPARSE_POINT)
+        .open(path)
+    {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) if e.raw_os_error() == Some(32) => Ok(true), // ERROR_SHARING_VIOLATION
+        Err(e) => Err(e.into()),
+    }
+}
+
 fn reserve(path: &Path) -> Result<File> {
-    const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+    anyhow::ensure!(
+        !live(path)?,
+        "Another operation holds this reservation. Retry when it finishes."
+    );
     OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -99,7 +121,16 @@ fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == extension) {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        let internal = match extension {
+            "active" => name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit()),
+            "output" => name.parse::<u32>().is_ok(),
+            _ => false,
+        };
+        if internal && path.extension().is_some_and(|ext| ext == extension) && live(&path)? {
             match File::open(path) {
                 Ok(file) => files.push(file),
                 Err(e) if e.kind() == ErrorKind::NotFound => {}
@@ -134,7 +165,7 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
         check_operation(&mounts, Operation::Build(output))?;
         // A saved edit can change the mapping while Rojo is watching.
         let (source, doc) = super::paths::document(&project)?;
-        let current = super::paths::serve_mounts(&project, &doc["tree"], pins)?;
+        let current = super::paths::serve_mounts(&project, &doc["tree"], pins, false)?;
         check_operation(&current, Operation::Build(output))?;
         // Keep the checked mapping stable through staging and publication.
         pins.push(source);
@@ -153,7 +184,7 @@ impl Access {
         gate.lock
             .try_lock_shared()
             .context("Serve is starting for this project. Wait for startup and retry.")?;
-        let active = gate.live.try_exists()?;
+        let active = live(&gate.live)?;
         Ok(Self {
             _gate: gate,
             active,
@@ -171,4 +202,22 @@ pub(crate) fn guard(root: &Path, operation: Operation<'_>) -> Result<Access> {
         check_operation(&[], operation)?;
     }
     Ok(access)
+}
+
+#[test]
+fn orphaned_reservations_cannot_block_a_new_session() {
+    let root = tempfile::tempdir().unwrap();
+    let gate = Gate::open(root.path()).unwrap();
+    fs::write(&gate.live, "incomplete").unwrap();
+    let output = storage().unwrap().join("123.output");
+    fs::write(&output, "incomplete").unwrap();
+    assert!(!Access::new(root.path()).unwrap().serving());
+    let owner = Gate::start(root.path())
+        .unwrap()
+        .publish(&root.path().join("default.project.json"), &[])
+        .unwrap();
+    assert!(!output.exists());
+    assert!(Access::new(root.path()).unwrap().serving());
+    drop(owner);
+    assert!(!gate.live.exists());
 }

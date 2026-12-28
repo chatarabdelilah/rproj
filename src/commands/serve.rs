@@ -56,7 +56,7 @@ pub(crate) fn run(selection: Option<PathBuf>, port: Option<NonZeroU16>) -> Resul
     }
     .resolve(&document)?;
     let mut sources = vec![source];
-    let mounts = paths::serve_mounts(&project, &document["tree"], &mut sources)?;
+    let mounts = paths::serve_mounts(&project, &document["tree"], &mut sources, true)?;
     packages(root, &mounts)?;
     if let Some(address) = &status.overridden_address {
         eprintln!(
@@ -244,6 +244,9 @@ async fn launch(
                 if let Ok(result) =
                     tokio::time::timeout(Duration::from_millis(75), &mut probe).await
                 {
+                    if interrupt::requested() {
+                        break listener::State::Waiting;
+                    }
                     break result?;
                 }
             };

@@ -107,7 +107,7 @@ pub(crate) fn resolved(path: &Path) -> Result<PathBuf> {
 
 pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<PathBuf> {
     let resolved_output = resolved(output)?;
-    for source in mounts(root, tree)? {
+    for source in mounts(root, tree, true)? {
         ensure!(
             !rproj_core::serve::synced(&resolved_output, &source),
             "Choose a place outside the Rojo source path \"{}\".",
@@ -137,9 +137,9 @@ pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<Pa
     Ok(PathBuf::from(drive))
 }
 
-pub(crate) fn mounts(root: &Path, tree: &Value) -> Result<Vec<PathBuf>> {
+fn mounts(root: &Path, tree: &Value, require_sources: bool) -> Result<Vec<PathBuf>> {
     let mut sources = Vec::new();
-    collect_mounts(root, &mut sources, tree)?;
+    collect_mounts(root, &mut sources, tree, require_sources)?;
     Ok(sources)
 }
 
@@ -150,40 +150,61 @@ pub(crate) fn serve_mounts(
     project: &Path,
     tree: &Value,
     pins: &mut Vec<File>,
+    require_sources: bool,
 ) -> Result<Vec<PathBuf>> {
     let mut seen = std::collections::HashSet::from([project.canonicalize()?]);
     let mut sources = mounts(
         project.parent().context("Missing Serve project folder.")?,
         tree,
+        require_sources,
     )?;
-    let mut index = 0;
-    while index < sources.len() {
-        let source = &sources[index];
-        index += 1;
-        let path = if source.is_dir() {
-            resolved(&source.join(PROJECT_FILE))?
-        } else if source
+    let mut pending = sources.clone();
+    while let Some(path) = pending.pop() {
+        crate::interrupt::check()?;
+        if !seen.insert(path.clone()) || !path.try_exists()? {
+            continue;
+        }
+        if path.is_dir() {
+            let default = path.join(PROJECT_FILE);
+            if default.try_exists()? {
+                pending.push(resolved(&default)?);
+            } else {
+                for entry in fs::read_dir(path)? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_dir()
+                        && entry.metadata()?.file_attributes() & 0x400 == 0
+                    {
+                        pending.push(entry.path());
+                    }
+                }
+            }
+            continue;
+        }
+        if !path
             .file_name()
             .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"))
         {
-            source.clone()
-        } else {
-            continue;
-        };
-        if !path.try_exists()? || !seen.insert(path.clone()) {
             continue;
         }
         let (pin, doc) = document(&path)?;
         pins.push(pin);
-        sources.extend(mounts(
+        let nested = mounts(
             path.parent().context("Missing nested project folder.")?,
             &doc["tree"],
-        )?);
+            require_sources,
+        )?;
+        pending.extend(nested.iter().cloned());
+        sources.extend(nested);
     }
     Ok(sources)
 }
 
-fn collect_mounts(root: &Path, sources: &mut Vec<PathBuf>, node: &Value) -> Result<()> {
+fn collect_mounts(
+    root: &Path,
+    sources: &mut Vec<PathBuf>,
+    node: &Value,
+    require_sources: bool,
+) -> Result<()> {
     let Some(node) = node.as_object() else {
         return Ok(());
     };
@@ -196,12 +217,12 @@ fn collect_mounts(root: &Path, sources: &mut Vec<PathBuf>, node: &Value) -> Resu
                 .context("Fix \"$path\" in the selected Rojo project.")?;
             let source = resolved(&root.join(mount))?;
             ensure!(
-                optional.is_some() || source.try_exists()?,
+                !require_sources || optional.is_some() || source.try_exists()?,
                 "Restore the missing Rojo source or dependency \"{mount}\" and retry."
             );
             sources.push(source);
         } else if !name.starts_with('$') {
-            collect_mounts(root, sources, value)?;
+            collect_mounts(root, sources, value, require_sources)?;
         }
     }
     Ok(())

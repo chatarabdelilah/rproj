@@ -238,6 +238,28 @@ fn preparation_and_active_mounts_are_project_scoped() {
 }
 
 #[test]
+fn nested_directory_projects_protect_external_and_missing_mounts() {
+    let f = Fixture::new();
+    let feature = f.root.join("src/Feature");
+    fs::create_dir(&feature).unwrap();
+    fs::write(
+        feature.join(PROJECT_FILE),
+        r#"{"tree":{"Shared":{"$path":"../../lobby"},"Missing":{"$path":"../../removed"}}}"#,
+    )
+    .unwrap();
+    let project = f.root.join(PROJECT_FILE);
+    let gate = compatibility::Gate::start(&f.root).unwrap();
+    let _active = gate.publish(&project, &[]).unwrap();
+    for folder in ["lobby", "removed"] {
+        let output = paths::resolved(&f.root.join(folder).join("Game.rbxl")).unwrap();
+        let err = build_guard(&output).unwrap_err();
+        assert!(err.to_string().contains("synced path"), "{err:#}");
+    }
+    let output = paths::resolved(&f.root.join("build/Game.rbxl")).unwrap();
+    build_guard(&output).unwrap();
+}
+
+#[test]
 fn unrelated_listener_is_never_ready() {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let std::net::SocketAddr::V4(address) = listener.local_addr().unwrap() else {

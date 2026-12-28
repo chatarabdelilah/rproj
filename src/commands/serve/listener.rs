@@ -25,6 +25,7 @@ async fn owner(address: SocketAddrV4) -> Result<Option<u32>> {
     // The remote endpoint of a listener is invariant across Windows locales.
     let mut child = Command::new(Path::new(&GetSystemDirectory()?).join("netstat.exe"))
         .args(["-ano", "-p", "tcp"])
+        .creation_flags(windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP.0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .kill_on_drop(true)
