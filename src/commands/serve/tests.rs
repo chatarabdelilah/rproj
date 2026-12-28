@@ -213,6 +213,8 @@ fn preparation_and_active_mounts_are_project_scoped() {
     let mut pins = build_guard(&path, &control).unwrap();
     assert!(build_guard(&path.with_file_name("game.rbxl"), &control).is_err());
     build_guard(&path.with_file_name("other.rbxl"), &control).unwrap();
+    let _unicode = build_guard(&path.with_file_name("AΣ1.rbxl"), &control).unwrap();
+    assert!(build_guard(&path.with_file_name("Aσ1.rbxl"), &control).is_err());
     let gate = compatibility::Gate::start(&other.root).unwrap();
     assert!(
         gate.publish(

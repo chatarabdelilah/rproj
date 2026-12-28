@@ -155,7 +155,10 @@ pub(crate) fn build_guard(output: &Path, control: &Control) -> Result<Vec<File>>
     let _gate = outputs(&dir, Some(control))?;
     let mut pins = Vec::new();
     check_output(&dir, output, &mut pins)?;
-    let id = blake3::hash(output.to_string_lossy().to_lowercase().as_bytes()).to_hex();
+    // Use Windows casing even for new files that cannot be canonicalized yet.
+    let mut key = winsafe::WString::from_str(output.to_string_lossy());
+    key.make_uppercase();
+    let id = blake3::hash(key.to_string().as_bytes()).to_hex();
     let file = reserve(&dir.join(format!("{id}.output")))?;
     serde_json::to_writer(&file, output)?;
     pins.push(file);
