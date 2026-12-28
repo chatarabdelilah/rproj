@@ -225,31 +225,27 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 // checked project and its nested project files stable through the write.
 fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
     let path = checked_path(dir, project);
-    let mut inspect = || -> Result<Vec<PathBuf>> {
-        let doc = super::paths::pinned_document(project, pins)?;
-        super::paths::serve_mounts(project, &doc["tree"], pins, false)
+    let (mut current, incomplete) = match super::paths::pinned_document(project, pins) {
+        Ok(doc) => super::paths::serve_mounts(project, &doc["tree"], pins, false)?,
+        Err(error) if super::paths::malformed(&error) => (Vec::new(), true),
+        Err(error) => return Err(error),
     };
     // Older foreground owners have only the original reservation.
     let file = match File::open(&path) {
         Ok(file) => file,
-        Err(e) if e.kind() == ErrorKind::NotFound => return inspect(),
+        Err(e) if !incomplete && e.kind() == ErrorKind::NotFound => return Ok(current),
         Err(e) => return Err(e.into()),
     };
     let previous = serde_json::from_reader::<_, Vec<PathBuf>>(file);
-    // Keep protecting the last verified mapping through a malformed save.
-    // Never ignore unsafe paths, a conflicting writer or cancellation.
-    let current = match inspect() {
-        Ok(current) => current,
-        Err(error)
-            if error
-                .downcast_ref::<serde_json::Error>()
-                .is_some_and(|e| !e.is_io()) =>
-        {
-            return previous
-                .context("Cannot verify the last Serve mapping. Check the project and retry.");
-        }
-        Err(error) => return Err(error),
-    };
+    if incomplete {
+        let last = previous
+            .as_ref()
+            .ok()
+            .context("Cannot verify the last Serve mapping. Check the project and retry.")?;
+        current.extend(last.iter().cloned());
+        current.sort_unstable();
+        current.dedup();
+    }
     if previous.as_ref().ok() != Some(&current) {
         let file = OpenOptions::new()
             .write(true)

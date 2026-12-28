@@ -51,7 +51,7 @@ impl Drop for Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("Game 日本");
+        let root = temp.path().join("Player’s Game 日本");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir(root.join("lobby")).unwrap();
         fs::write(root.join("src/Hello.luau"), "return 'original'").unwrap();
@@ -118,7 +118,7 @@ fn success(cmd: &mut Command, expected: &str) -> String {
     text.into_owned()
 }
 
-fn stop(mut session: Session, port: u16) {
+fn stop_foreground(mut session: Session, port: u16) {
     session.send("\x03");
     let result = session.finish();
     assert_eq!(result.code, 0, "{}", result.text);
@@ -179,7 +179,7 @@ fn foreground() {
         .next()
         .unwrap();
     let alternate = f.start(&["serve", "--project", CUSTOM, "--port", retry], path);
-    stop(alternate, retry.parse().unwrap());
+    stop_foreground(alternate, retry.parse().unwrap());
     assert!(TcpStream::connect(independent.local_addr().unwrap()).is_ok());
     drop(independent);
     failure(
@@ -224,7 +224,7 @@ fn foreground() {
     crate::config::project_file::save_to(&graph, &f.root).unwrap();
     failure(&mut command(&["watch"]), "Ctrl+C");
     failure(&mut command(&["test", "--", "tests"]), "Ctrl+C");
-    stop(session, selected);
+    stop_foreground(session, selected);
     let crash = Fixture::new();
     crash.custom(selected);
     fs::write(crash.root.join("hold-launcher"), "").unwrap();
@@ -444,11 +444,7 @@ fn background() {
     let other = Fixture::new();
     success(command(&logs).current_dir(&other.root), &retry_prefix(&f));
     success(command(&status).current_dir(&other.root), &retry_prefix(&f));
-    let default = f
-        .root
-        .join(PROJECT_FILE)
-        .to_string_lossy()
-        .replace('\'', "''");
+    let default = quoted_project(&f, PROJECT_FILE);
     failure(
         &mut command(&["serve", "start", "--port", &selected.to_string()]),
         &format!("rproj serve start --project '{default}' --port "),
@@ -509,10 +505,23 @@ fn background() {
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
     failure(&mut command(&start), "Cannot save Serve logs");
     failure(&mut command(&logs), "Recent output is unavailable");
+    drop(_log);
+    let foreground = f.start(&["serve", "--project", CUSTOM], shim.to_str().unwrap());
+    failure(&mut command(&logs), "Recent output is unavailable");
+    stop_foreground(foreground, selected);
+    failure(&mut command(&logs), "Recent output is unavailable");
+}
+
+fn quoted_project(f: &Fixture, name: &str) -> String {
+    f.root
+        .join(name)
+        .to_string_lossy()
+        .replace('\'', "''")
+        .replace('’', "’’")
 }
 
 fn retry_prefix(f: &Fixture) -> String {
-    let project = f.root.join(CUSTOM).to_string_lossy().replace('\'', "''");
+    let project = quoted_project(f, CUSTOM);
     format!("rproj serve start --project '{project}' --port ")
 }
 
@@ -532,7 +541,7 @@ fn large_diagnostics_fit_the_status_and_log_reader() {
         output: output::Output::new(),
     };
     owner.publish(State::Failed).unwrap();
-    let last = session::read::<session::Record>(root, session::RECORD)
+    let last = session::read::<session::Record>(root, "session.json")
         .unwrap()
         .unwrap();
     assert!(last.session.message.starts_with("Missing "));
@@ -679,6 +688,14 @@ fn preparation_checks_saved_mount_edits_and_pins_nested_projects() {
     assert!(Access::new(&other.root).unwrap().serving());
     fs::write(&nested, "{").unwrap();
     assert!(Access::new(&other.root).unwrap().serving());
+    let added = Fixture::new();
+    let edited = serde_json::json!({"tree":{
+        "Nested":{"$path":"nested.project.json"},
+        "Added":{"$path":added.root.join("Packages")}
+    }});
+    fs::write(&project, edited.to_string()).unwrap();
+    assert!(Access::new(&added.root).unwrap().serving());
+    assert!(Access::new(&other.root).unwrap().serving());
     let unrelated = Fixture::new();
     let access = Access::new(&unrelated.root).unwrap();
     assert!(!access.serving());
@@ -739,6 +756,23 @@ fn preparation_resolves_package_junctions() {
     drop(access);
     let _active = publish().unwrap();
     assert!(Access::new(&other.root).unwrap().serving());
+    drop(_active);
+    let config = Fixture::new();
+    let link = config.root.join(".vscode");
+    let made = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&target)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{made:?}");
+    assert!(!link.join("settings.json").exists());
+    let configure = || guard(&config.root, rproj_core::serve::Operation::Configure);
+    let access = configure().unwrap();
+    assert!(publish().is_err());
+    drop(access);
+    let _active = publish().unwrap();
+    assert!(configure().is_err());
 }
 
 #[test]
@@ -800,7 +834,7 @@ fn real_rojo() {
     let session = f.start(&["serve"], &path);
     session.wait_for("127.0.0.1:34872");
     verify_edit(&f.root.join("src/Hello.luau"), 34872, "original");
-    stop(session, 34872);
+    stop_foreground(session, 34872);
     real_custom(&f, &path);
 }
 
@@ -863,13 +897,13 @@ fn real_custom(f: &Fixture, path: &str) {
     let build = f.command(&["build"]).output().unwrap();
     assert!(build.status.success(), "{build:?}");
     assert!(f.root.join("build/Game.rbxl").is_file());
-    stop(session, retry.parse().unwrap());
+    stop_foreground(session, retry.parse().unwrap());
     assert!(TcpStream::connect(addr).is_ok());
     assert_eq!(fs::read_to_string(f.root.join(CUSTOM)).unwrap(), doc);
     drop(independent);
     let session = f.start(&["serve", "--project", CUSTOM], path);
     session.wait_for(&addr.to_string());
-    stop(session, addr.port());
+    stop_foreground(session, addr.port());
 }
 
 #[test]
@@ -937,7 +971,7 @@ fn real_background() {
     success(&mut f.command(&status), "Foreground");
     failure(&mut f.command(&start), "Another rproj Serve");
     failure(&mut f.command(&stop_args), "Ctrl+C");
-    stop(foreground, addr.port());
+    stop_foreground(foreground, addr.port());
     success(&mut f.command(&start), &addr.to_string());
     failure(&mut f.command(&["serve"]), "Another rproj Serve");
     let watch = |expected: &str| {

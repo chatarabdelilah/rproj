@@ -154,6 +154,7 @@ async fn run_owner(
     request: Request,
     selection: Option<&Path>,
 ) -> Result<()> {
+    output::begin(owner.storage, &owner.record.session)?;
     owner.publish(State::Starting)?;
     // Filesystem inspection and the output reservation can block. Service the
     // pipe on this thread until preparation has released its guards or handed
@@ -250,7 +251,7 @@ fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Resu
     let (source, document) = paths::document(project)?;
     let status = request.resolve(&document)?;
     let mut sources = vec![source];
-    let mounts = paths::serve_mounts(project, &document["tree"], &mut sources, true)?;
+    let (mounts, _) = paths::serve_mounts(project, &document["tree"], &mut sources, true)?;
     let _watch = crate::background_watch::windows::serve_guard(root, &mounts)
         .context("Wait for Watch preparation to finish before starting Serve.")?;
     packages(root, &mounts)?;
@@ -341,7 +342,17 @@ fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> an
         .filter(|p| *p != port)
         .unwrap_or(if port == u16::MAX { port - 1 } else { port + 1 });
     let flag = selection
-        .map(|p| format!(" --project '{}'", p.to_string_lossy().replace('\'', "''")))
+        .map(|p| {
+            // PowerShell treats the four typographic apostrophes as delimiters too.
+            let mut quoted = String::new();
+            for c in p.to_string_lossy().chars() {
+                if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+                    quoted.push(c);
+                }
+                quoted.push(c);
+            }
+            format!(" --project '{quoted}'")
+        })
         .unwrap_or_default();
     anyhow::anyhow!(
         "Port {port} is busy. Leave the existing server running and retry in PowerShell with\nrproj serve{mode}{flag} --port {next}"

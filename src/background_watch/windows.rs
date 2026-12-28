@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use rproj_core::serve::creation_identity;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
@@ -527,32 +528,6 @@ pub(crate) fn serve_guard(project: &Path, mounts: &[PathBuf]) -> Result<Mutation
 
 pub(crate) fn creation_guard(project: &Path) -> Result<MutationGuard> {
     mutation_guard_inner(Some(project), false, Scope::Creation)
-}
-
-// Resolve the existing ancestor without creating the not-yet-owned suffix.
-fn creation_identity(project: &Path) -> Result<PathBuf> {
-    let mut ancestor = project;
-    let mut suffix = Vec::new();
-    loop {
-        match fs::canonicalize(ancestor) {
-            Ok(mut resolved) => {
-                for component in suffix.iter().rev() {
-                    resolved.push(component);
-                }
-                return Ok(resolved);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                suffix.push(
-                    ancestor
-                        .file_name()
-                        .context("Creation path has no existing ancestor")?
-                        .to_owned(),
-                );
-                ancestor = ancestor.parent().context("Creation path has no parent")?;
-            }
-            Err(error) => return Err(error).context("Cannot resolve creation destination"),
-        }
-    }
 }
 
 enum Scope<'a> {

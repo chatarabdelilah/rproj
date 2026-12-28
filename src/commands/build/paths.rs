@@ -169,7 +169,8 @@ pub(crate) fn serve_mounts(
     tree: &Value,
     pins: &mut Vec<File>,
     require_sources: bool,
-) -> Result<Vec<PathBuf>> {
+) -> Result<(Vec<PathBuf>, bool)> {
+    let mut incomplete = false;
     let mut seen = std::collections::HashSet::from([project.canonicalize()?]);
     let mut sources = mounts(
         project.parent().context("Missing Serve project folder.")?,
@@ -204,7 +205,16 @@ pub(crate) fn serve_mounts(
         {
             continue;
         }
-        let doc = pinned_document(&path, pins)?;
+        let doc = match pinned_document(&path, pins) {
+            Ok(doc) => doc,
+            // A malformed child must not hide valid edits in its parent or
+            // siblings. Rechecks union these sources with the prior mapping.
+            Err(error) if !require_sources && malformed(&error) => {
+                incomplete = true;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
         let nested = mounts(
             path.parent().context("Missing nested project folder.")?,
             &doc["tree"],
@@ -213,7 +223,13 @@ pub(crate) fn serve_mounts(
         pending.extend(nested.iter().cloned());
         sources.extend(nested);
     }
-    Ok(sources)
+    Ok((sources, incomplete))
+}
+
+pub(crate) fn malformed(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<serde_json::Error>()
+        .is_some_and(|e| !e.is_io())
 }
 
 fn collect_mounts(

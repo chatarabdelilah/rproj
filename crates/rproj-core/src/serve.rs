@@ -82,12 +82,42 @@ pub fn synced(output: &Path, source: &Path) -> bool {
         .starts_with(source.to_string_lossy().to_lowercase())
 }
 
+/// Resolve the existing ancestor without creating the not-yet-owned suffix.
+pub fn creation_identity(project: &Path) -> Result<PathBuf> {
+    let mut ancestor = project;
+    let mut suffix = Vec::new();
+    loop {
+        match ancestor.canonicalize() {
+            Ok(mut resolved) => {
+                for component in suffix.iter().rev() {
+                    resolved.push(component);
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                suffix.push(
+                    ancestor
+                        .file_name()
+                        .context("Creation path has no existing ancestor")?
+                        .to_owned(),
+                );
+                ancestor = ancestor.parent().context("Creation path has no parent")?;
+            }
+            Err(error) => return Err(error).context("Cannot resolve creation destination"),
+        }
+    }
+}
+
+fn overlaps_target(mounts: &[PathBuf], path: &Path) -> bool {
+    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
+    overlaps(path) || creation_identity(path).is_ok_and(|target| overlaps(&target))
+}
+
 /// A separate project can still sync files restored by Watch or Test.
 /// The caller supplies the canonical root. Each direct child may itself
 /// be a junction, or may not have been created yet.
 pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
     use crate::Realm;
-    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
     [Realm::Shared, Realm::Server, Realm::Dev]
         .iter()
         .map(|realm| project.join(realm.directory()))
@@ -101,13 +131,12 @@ pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
             .iter()
             .map(|name| project.join(name)),
         )
-        .any(|path| overlaps(&path) || path.canonicalize().is_ok_and(|target| overlaps(&target)))
+        .any(|path| overlaps_target(mounts, &path))
 }
 
 /// Configure and Upgrade can change files outside the dependency trees.
 /// A custom project can mount an individual file or its parent directory.
 pub fn overlaps_configuration(mounts: &[PathBuf], project: &Path) -> bool {
-    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
     [
         "rproj.toml",
         "wally.toml",
@@ -126,7 +155,7 @@ pub fn overlaps_configuration(mounts: &[PathBuf], project: &Path) -> bool {
     ]
     .iter()
     .map(|name| project.join(name))
-    .any(|path| overlaps(&path) || path.canonicalize().is_ok_and(|target| overlaps(&target)))
+    .any(|path| overlaps_target(mounts, &path))
 }
 
 #[derive(Clone, Copy)]

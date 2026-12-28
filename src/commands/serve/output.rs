@@ -18,6 +18,7 @@ use tokio::{
 use super::session;
 
 const LOG: &str = "background.json";
+const LATEST: &str = "background-id.json";
 const LIMIT: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -26,16 +27,21 @@ struct Log {
     text: String,
 }
 
+// A failed replacement of LOG must not make the previous attempt's output
+// reappear when a later foreground owner replaces the status record.
+pub(super) fn begin(root: &Path, session: &Session) -> Result<()> {
+    if session.mode == Mode::Background {
+        session::save(root, LATEST, &session.id).context("Cannot record the Serve log session.")?;
+    }
+    Ok(())
+}
+
 pub(super) fn show(root: &Path) -> Result<()> {
     let log = session::read::<Log>(root, LOG)?;
-    if let Some(latest) = session::read::<session::Record>(root, session::RECORD)?
-        && latest.session.mode == Mode::Background
-    {
+    if let Some(id) = session::read::<String>(root, LATEST)? {
         ensure!(
-            log.as_ref()
-                .is_some_and(|log| log.session.id == latest.session.id),
-            "Recent output is unavailable for this background session. Run \"rproj serve status\".\n{}",
-            latest.session.message
+            log.as_ref().is_some_and(|log| log.session.id == id),
+            "Recent output is unavailable for the last background session. Check local storage before retrying."
         );
     }
     if let Some(log) = log {

@@ -18,7 +18,7 @@ use tokio::{
 
 use crate::background_watch::windows::{lock_state, open_lock, random_token};
 
-pub(super) const RECORD: &str = "session.json";
+const RECORD: &str = "session.json";
 const UNRESPONSIVE: &str = "Serve is unresponsive. Cannot verify the current owner. Check \"rproj serve status\" before retrying.";
 const FOREGROUND: &str = "Press Ctrl+C in the original Serve terminal to stop.";
 const POLL: Duration = Duration::from_millis(40);
