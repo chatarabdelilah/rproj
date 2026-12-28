@@ -1,4 +1,4 @@
-//! Foreground Rojo session choices and same-project compatibility.
+//! Rojo session choices, live status and same-project compatibility.
 use std::{
     net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU16,
@@ -6,20 +6,47 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
     pub project: PathBuf,
     pub port: Option<NonZeroU16>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Status {
     pub project: PathBuf,
     pub address: SocketAddrV4,
     pub overridden_address: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    Foreground,
+    Background,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum State {
+    Starting,
+    Serving,
+    Stopping,
+    Stopped,
+    Failed,
+    Unresponsive,
+}
+
+/// A session may fail before the saved project yields an endpoint.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Session {
+    pub id: String,
+    pub mode: Mode,
+    pub state: State,
+    pub project: PathBuf,
+    pub address: Option<SocketAddrV4>,
+    pub message: String,
 }
 
 impl Request {
@@ -73,7 +100,9 @@ pub fn check_operation(mounts: &[PathBuf], operation: Operation<'_>) -> Result<(
             "building inside a synced path, or choose another output folder"
         }
     };
-    anyhow::bail!("Press Ctrl+C in the original Serve terminal before {reason}.")
+    anyhow::bail!(
+        "Stop Serve before {reason}. Run \"rproj serve stop\" for background Serve or press Ctrl+C in the original Serve terminal."
+    )
 }
 
 #[cfg(test)]

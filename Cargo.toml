@@ -67,6 +67,6 @@ vt100 = "0.15.2"
 windows-permissions = "0.2.4"
 getrandom = "0.4.2"
 process-wrap = { version = "=11.1.0", features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"], default-features = false }
-tokio = { version = "1.48", features = ["rt", "process", "io-util", "time"] }
+tokio = { version = "1.48", features = ["rt", "process", "io-util", "time", "net"] }
 windows = { version = "0.101.0", features = ["Win32_System_Threading"] }
 winsafe = { version = "=0.0.29", default-features = false, features = ["kernel"] }

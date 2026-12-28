@@ -36,6 +36,10 @@ use cli::{Cli, Command};
 /// by `ui::error` instead of by Rust's default `Termination` impl, which
 /// writes an uncoloured `Error: ...` with the chain in `Debug` form.
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if let Some(result) = commands::serve::internal_entry() {
+        return ExitCode::from(internal_result_exit_code(result));
+    }
     if let Some(result) = background_watch::internal_entry().or_else(workbench::internal_entry) {
         return ExitCode::from(internal_result_exit_code(result));
     }
@@ -162,7 +166,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
             Some(cli::WatchCommand::Stop) => background_watch::stop(),
         },
         #[cfg(windows)]
-        Some(Command::Serve { project, port }) => commands::serve::run(project, port),
+        Some(Command::Serve { options, action }) => commands::serve::run(options, action),
         #[cfg(not(windows))]
         Some(Command::Serve { .. }) => anyhow::bail!("Rojo Serve requires Windows."),
         #[cfg(windows)]

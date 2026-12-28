@@ -10,11 +10,42 @@ const DRIVER: &[&str] = &[
 ];
 const ARGS: &str = "RPROJ_TEST_SERVE_ARGS";
 const CUSTOM: &str = "Lobby's 日本 Room.project.json";
+const MANIFEST: &str = "[package]\nname = \"example/game\"\nversion = \"1.0.0\"\nrealm = \"shared\"\n[dependencies]\nExample = \"example/library@1.0.0\"\n";
+
+#[test]
+fn background_worker() {
+    if std::env::var_os(ARGS).is_some() {
+        let payload = std::env::args()
+            .skip_while(|a| a != "--skip")
+            .nth(1)
+            .unwrap();
+        let root = PathBuf::from(std::env::var_os("RPROJ_TEST_SERVE_ROOT").unwrap());
+        let args: Vec<String> = serde_json::from_str(&payload).unwrap();
+        let argv = || args.iter().map(std::ffi::OsString::from);
+        crate::background_watch::with_test_root(&root.join("watch"), || {
+            background::internal(argv())
+                .or_else(|| crate::background_watch::windows::internal(argv()))
+                .unwrap()
+        })
+        .unwrap();
+    }
+}
 
 struct Fixture {
     _temp: tempfile::TempDir,
     root: PathBuf,
     storage: PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        if self.storage.join("serve/session.json").exists() {
+            let _ = self.command(&["serve", "stop"]).output();
+        }
+        if self.storage.join("watch/session.json").exists() {
+            let _ = self.command(&["watch", "stop"]).output();
+        }
+    }
 }
 
 impl Fixture {
@@ -77,6 +108,16 @@ fn failure(cmd: &mut Command, expected: &str) -> String {
     error.into_owned()
 }
 
+fn success(cmd: &mut Command, expected: &str) -> String {
+    let output = cmd.output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && text.contains(expected),
+        "{output:?}"
+    );
+    text.into_owned()
+}
+
 fn stop(mut session: Session, port: u16) {
     session.send("\x03");
     let result = session.finish();
@@ -97,10 +138,14 @@ fn port() -> u16 {
 fn foreground() {
     if let Ok(args) = std::env::var(ARGS) {
         let args: Vec<String> = serde_json::from_str(&args).unwrap();
-        let cli = crate::Cli::parse_from(["rproj".to_owned()].into_iter().chain(args));
         let root = PathBuf::from(std::env::var_os("RPROJ_TEST_SERVE_ROOT").unwrap());
-        let result =
-            crate::background_watch::with_test_root(&root.join("watch"), || crate::dispatch(cli));
+        let result = crate::background_watch::with_test_root(&root.join("watch"), || {
+            if args == ["check"] {
+                return crate::workbench::run_check(&std::env::current_dir()?);
+            }
+            let cli = crate::Cli::parse_from(["rproj".to_owned()].into_iter().chain(args));
+            crate::dispatch(cli)
+        });
         std::process::exit(i32::from(crate::internal_result_exit_code(result)));
     }
     let f = Fixture::new();
@@ -143,6 +188,13 @@ fn foreground() {
     );
     let session = f.start(&args, path);
     let other = Fixture::new();
+    let status = success(
+        command(&["serve", "status"]).current_dir(&other.root),
+        "Foreground",
+    );
+    assert!(status.contains(CUSTOM) && status.contains(&format!("127.0.0.1:{selected}")));
+    failure(&mut command(&["serve", "stop"]), "Ctrl+C");
+    failure(&mut command(&["serve", "start"]), "Another rproj Serve");
     failure(
         command(&["serve"]).current_dir(&other.root),
         "Another rproj Serve",
@@ -167,8 +219,7 @@ fn foreground() {
     assert!(!f.root.join("lobby/Game.rbxl").exists());
     assert_eq!(fs::read_to_string(f.root.join(CUSTOM)).unwrap(), doc);
     assert!(TcpStream::connect(("127.0.0.1", selected)).is_ok());
-    let manifest = "[package]\nname = \"example/game\"\nversion = \"1.0.0\"\nrealm = \"shared\"\n[dependencies]\nExample = \"example/library@1.0.0\"\n";
-    fs::write(f.root.join("wally.toml"), manifest).unwrap();
+    fs::write(f.root.join("wally.toml"), MANIFEST).unwrap();
     graph.package_workflow = crate::config::PackageWorkflow::Wally;
     crate::config::project_file::save_to(&graph, &f.root).unwrap();
     failure(&mut command(&["watch"]), "Ctrl+C");
@@ -187,10 +238,192 @@ fn foreground() {
     assert!(!f.root.join("wally.lock").exists());
     assert_eq!(
         fs::read_to_string(f.root.join("wally.toml")).unwrap(),
-        manifest
+        MANIFEST
     );
     fs::write(f.root.join(CUSTOM), doc.replace("\"lobby\"", "\"absent\"")).unwrap();
     failure(&mut command(&args), "absent");
+}
+
+#[test]
+fn background() {
+    if outside("background") {
+        return;
+    }
+    let f = Fixture::new();
+    let shim = f._temp.path();
+    assert!(
+        Command::new("rustc")
+            .args(["--edition=2024", "tests/fixtures/serve_rojo.rs", "-o"])
+            .arg(shim.join("rojo.exe"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let command = |args: &[&str]| {
+        let mut cmd = f.command(args);
+        cmd.env("PATH", shim);
+        cmd
+    };
+    let selected = port();
+    f.custom(selected);
+    let start = ["serve", "start", "--project", CUSTOM];
+    let status = ["serve", "status"];
+    let logs = ["serve", "logs"];
+    let stop = ["serve", "stop"];
+    let starter = command(&start)
+        .env("SLOW_SERVE", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !f.root.join("preparing").exists() {
+        assert!(Instant::now() < deadline, "The fixture never started");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    success(&mut command(&status), "Starting Serve");
+    success(&mut command(&stop), "Stopped Serve");
+    let cancelled = starter.wait_with_output().unwrap();
+    assert!(!cancelled.status.success(), "{cancelled:?}");
+    failure(command(&start).env("FAIL_SERVE", "1"), "Rojo exited");
+    success(&mut command(&logs), "Fixture startup failure");
+    failure(command(&start).env("NESTED_SERVE", "1"), "nested launchers");
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    let launch = || {
+        command(&start)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let first = launch();
+    let second = launch();
+    let a = first.wait_with_output().unwrap();
+    let b = second.wait_with_output().unwrap();
+    assert_ne!(a.status.success(), b.status.success(), "{a:?} {b:?}");
+    let refused = if a.status.success() { b } else { a };
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("Another rproj Serve"));
+    success(&mut command(&status), "Background");
+    let recent = success(&mut command(&logs), "Fixture listener");
+    assert!(recent.contains(CUSTOM) && !recent.contains("Fixture startup failure"));
+    fs::copy(shim.join("rojo.exe"), shim.join("lute.exe")).unwrap();
+    fs::create_dir(f.root.join(".lute")).unwrap();
+    fs::write(f.root.join(".lute/check.luau"), "").unwrap();
+    success(&mut command(&["check"]), "Fixture check");
+    let mut graph = crate::graph::ProjectGraph {
+        package_workflow: crate::config::PackageWorkflow::None,
+        ..Default::default()
+    };
+    graph.choose("test", Some("testez"));
+    crate::config::project_file::save_to(&graph, &f.root).unwrap();
+    success(&mut command(&["test", "--", "tests"]), "Fixture test");
+    let manifest = f.root.join("wally.toml");
+    fs::write(&manifest, MANIFEST).unwrap();
+    graph.package_workflow = crate::config::PackageWorkflow::Wally;
+    crate::config::project_file::save_to(&graph, &f.root).unwrap();
+    failure(&mut command(&["watch"]), "rproj serve stop");
+    failure(&mut command(&["test", "--", "tests"]), "rproj serve stop");
+    assert!(!f.root.join("wally.lock").exists());
+    fs::remove_file(manifest).unwrap();
+    failure(&mut command(&["serve"]), "Another rproj Serve");
+    failure(&mut command(&start), "Another rproj Serve");
+    failure(&mut command(&["upgrade", "--yes"]), "rproj serve stop");
+    failure(&mut command(&["configure", "stylua"]), "rproj serve stop");
+    failure(
+        &mut command(&["build", "-o", "lobby/Game.rbxl"]),
+        "synced path",
+    );
+    assert!(TcpStream::connect(("127.0.0.1", selected)).is_ok());
+    // A corrupted endpoint or stale record must not authorize Stop, even
+    // when the original control channel is still reachable.
+    let record = f.storage.join("serve/session.json");
+    let original = fs::read(&record).unwrap();
+    let mut stale: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    stale["session"]["project"] = "elsewhere.project.json".into();
+    fs::write(&record, stale.to_string()).unwrap();
+    failure(&mut command(&stop), "unresponsive");
+    failure(&mut command(&status), "unresponsive");
+    failure(&mut command(&start), "Another rproj Serve");
+    fs::write(&record, &original).unwrap();
+    success(&mut command(&status), "Serving");
+    success(&mut command(&stop), "Stopped Serve");
+    let replacement = TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    success(&mut command(&stop), "Stopped Serve");
+    fs::write(&record, original).unwrap();
+    failure(&mut command(&stop), "Restart Serve manually");
+    success(&mut command(&status), "Serve failed");
+    failure(
+        &mut command(&start),
+        "rproj serve start --project 'Lobby''s 日本 Room.project.json' --port ",
+    );
+    assert!(TcpStream::connect(replacement.local_addr().unwrap()).is_ok());
+    drop(replacement);
+    success(&mut command(&start), "Serving");
+    fs::write(f.root.join("exit-listener"), "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        let output = command(&status).output().unwrap();
+        if String::from_utf8_lossy(&output.stdout).contains("Serve failed") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{output:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    success(&mut command(&logs), "Fixture listener exited");
+    failure(&mut command(&stop), "Serve failed");
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    fs::remove_file(f.root.join("exit-listener")).unwrap();
+    fs::write(f.root.join("wally.toml"), MANIFEST).unwrap();
+    failure(&mut command(&start), "Example");
+    success(&mut command(&logs), "Example");
+    assert!(!f.root.join("wally.lock").exists());
+    fs::remove_file(f.root.join("wally.toml")).unwrap();
+    fs::write(&record, "stale").unwrap();
+    success(&mut command(&start), "Serving");
+    success(&mut command(&stop), "Stopped Serve");
+}
+
+// Like the Watch lifecycle test, run the launcher from a normal Windows job.
+// The build runner itself can prohibit BREAKAWAY_FROM_JOB. Keep that failure
+// visible in production. Only the test wrapper uses WMI.
+fn outside(test: &str) -> bool {
+    if std::env::var_os("RPROJ_TEST_SERVE_LAUNCHER").is_some() {
+        return false;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let script = temp.path().join("test.ps1");
+    let quote = |s: &str| s.replace('\'', "''");
+    let exe = std::env::current_exe().unwrap();
+    fs::write(&script, format!(r#"{bom}
+$env:RPROJ_TEST_SERVE_LAUNCHER = '1'
+$env:PATH = '{path}'
+$env:RUSTUP_TOOLCHAIN = '{toolchain}'
+Set-Location -LiteralPath '{cwd}'
+& '{exe}' --exact 'commands::serve::tests::{test}' --include-ignored --nocapture 2>&1 | Out-File "$PSScriptRoot\output" -Encoding utf8
+[IO.File]::WriteAllText("$PSScriptRoot\pending", [string]$LASTEXITCODE)
+[IO.File]::Move("$PSScriptRoot\pending", "$PSScriptRoot\done")
+"#, bom = '\u{feff}', path = quote(&std::env::var("PATH").unwrap()),
+        toolchain = quote(&std::env::var("RUSTUP_TOOLCHAIN").unwrap_or_default()),
+        cwd = quote(std::env::current_dir().unwrap().to_str().unwrap()),
+        exe = quote(exe.to_str().unwrap()))).unwrap();
+    let command = format!(
+        "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+        script.display()
+    );
+    let output = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-Command",
+        &format!("$result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine='{}'}}; exit $result.ReturnValue", quote(&command))]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let done = temp.path().join("done");
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !done.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let text = fs::read_to_string(temp.path().join("output")).unwrap_or_default();
+    assert!(
+        fs::read_to_string(done).is_ok_and(|s| s == "0") && text.contains("1 passed"),
+        "{text}"
+    );
+    true
 }
 
 #[test]
@@ -198,6 +431,10 @@ fn preparation_and_active_mounts_are_project_scoped() {
     use rproj_core::serve::Operation;
     let f = Fixture::new();
     let other = Fixture::new();
+    crate::background_watch::with_unresponsive_fixture(&f.root, || {
+        assert!(crate::background_watch::windows::serve_guard(&f.root).is_err());
+        assert!(crate::background_watch::windows::serve_guard(&other.root).is_ok());
+    });
     let access = Access::new(&f.root).unwrap();
     assert!(compatibility::Gate::start(&f.root).is_err());
     drop(access);
@@ -300,8 +537,14 @@ fn real_rojo() {
     );
     let session = f.start(&["serve"], &path);
     session.wait_for("127.0.0.1:34872");
+    verify_edit(&f.root.join("src/Hello.luau"), 34872, "original");
+    stop(session, 34872);
+    real_custom(&f, &path);
+}
+
+fn verify_edit(file: &Path, port: u16, original: &str) {
     let read = |endpoint: &str| {
-        ureq::get(format!("http://127.0.0.1:34872/api/{endpoint}"))
+        ureq::get(format!("http://127.0.0.1:{port}/api/{endpoint}"))
             .call()
             .unwrap()
             .body_mut()
@@ -325,8 +568,8 @@ fn real_rojo() {
             .windows(source.len())
             .any(|s| s == source.as_bytes())
     };
-    assert!(contains("return 'original'"));
-    fs::write(f.root.join("src/Hello.luau"), "return 'changed'").unwrap();
+    assert!(contains(&format!("return '{original}'")));
+    fs::write(file, "return 'changed'").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     while !contains("return 'changed'") {
         assert!(
@@ -335,8 +578,9 @@ fn real_rojo() {
         );
         std::thread::sleep(Duration::from_millis(100));
     }
-    stop(session, 34872);
+}
 
+fn real_custom(f: &Fixture, path: &str) {
     let independent = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let addr = independent.local_addr().unwrap();
     let doc = f.custom(addr.port());
@@ -349,7 +593,7 @@ fn real_rojo() {
         .split_whitespace()
         .next()
         .unwrap();
-    let session = f.start(&["serve", "--project", CUSTOM, "--port", retry], &path);
+    let session = f.start(&["serve", "--project", CUSTOM, "--port", retry], path);
     session.wait_for("Overriding");
     session.wait_for(&format!("127.0.0.1:{retry}"));
     failure(&mut f.command(&["serve"]), "Another rproj Serve");
@@ -361,7 +605,95 @@ fn real_rojo() {
     assert!(TcpStream::connect(addr).is_ok());
     assert_eq!(fs::read_to_string(f.root.join(CUSTOM)).unwrap(), doc);
     drop(independent);
-    let session = f.start(&["serve", "--project", CUSTOM], &path);
+    let session = f.start(&["serve", "--project", CUSTOM], path);
     session.wait_for(&addr.to_string());
     stop(session, addr.port());
+}
+
+#[test]
+#[ignore = "requires installed Rojo on PATH"]
+fn real_background() {
+    if outside("real_background") {
+        return;
+    }
+    let f = Fixture::new();
+    let start = ["serve", "start", "--project", CUSTOM];
+    let status = ["serve", "status"];
+    let stop_args = ["serve", "stop"];
+    let independent = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = independent.local_addr().unwrap();
+    let doc = f.custom(addr.port());
+    let error = failure(&mut f.command(&start), "busy");
+    let retry = error
+        .split_once("rproj serve start --project 'Lobby''s 日本 Room.project.json' --port ")
+        .unwrap()
+        .1
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let endpoint = format!("127.0.0.1:{retry}");
+    let started = success(
+        &mut f.command(&["serve", "start", "--project", CUSTOM, "--port", retry]),
+        "Overriding",
+    );
+    assert!(started.contains(&endpoint));
+    let other = Fixture::new();
+    let live = success(f.command(&status).current_dir(&other.root), &endpoint);
+    assert!(live.contains(CUSTOM));
+    verify_edit(
+        &f.root.join("lobby/Hello.luau"),
+        retry.parse().unwrap(),
+        "lobby",
+    );
+    success(&mut f.command(&["serve", "logs"]), CUSTOM);
+    success(&mut f.command(&["build"]), "Saved place");
+    success(
+        f.command(&["build"]).current_dir(&other.root),
+        "Saved place",
+    );
+    failure(
+        &mut f.command(&["build", "-o", "lobby/blocked.rbxl"]),
+        "synced path",
+    );
+    success(&mut f.command(&stop_args), "Stopped Serve");
+    TcpListener::bind(endpoint).unwrap();
+    assert!(TcpStream::connect(addr).is_ok());
+    assert_eq!(fs::read_to_string(f.root.join(CUSTOM)).unwrap(), doc);
+    drop(independent);
+
+    let path = std::env::var("PATH").unwrap();
+    let foreground = f.start(&["serve", "--project", CUSTOM], &path);
+    success(&mut f.command(&status), "Foreground");
+    failure(&mut f.command(&start), "Another rproj Serve");
+    failure(&mut f.command(&stop_args), "Ctrl+C");
+    stop(foreground, addr.port());
+    success(&mut f.command(&start), &addr.to_string());
+    failure(&mut f.command(&["serve"]), "Another rproj Serve");
+    let watch = |expected: &str| {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        loop {
+            let out = f.command(&["watch", "status"]).output().unwrap();
+            if String::from_utf8_lossy(&out.stdout).contains(expected) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{out:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    success(&mut f.command(&["watch", "start"]), "Watch");
+    watch("Watching");
+    success(&mut f.command(&stop_args), "Stopped Serve");
+    watch("Watching");
+    let selected = port();
+    let endpoint = format!("127.0.0.1:{selected}");
+    success(
+        &mut f.command(&["serve", "start", "--port", &selected.to_string()]),
+        &endpoint,
+    );
+    success(&mut f.command(&["watch", "stop"]), "Stopping");
+    watch("Stopped");
+    success(&mut f.command(&status), &endpoint);
+    verify_edit(&f.root.join("src/Hello.luau"), selected, "original");
+    success(&mut f.command(&stop_args), "Stopped Serve");
+    TcpListener::bind(endpoint).unwrap();
 }

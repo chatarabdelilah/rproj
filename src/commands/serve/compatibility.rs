@@ -16,7 +16,7 @@ use rproj_core::{
 
 use crate::background_watch::windows::{open_lock, private_directory};
 
-fn storage() -> Result<PathBuf> {
+pub(super) fn storage() -> Result<PathBuf> {
     #[cfg(test)]
     let path = {
         thread_local! { static TEMP: tempfile::TempDir = tempfile::tempdir().unwrap(); }
@@ -31,12 +31,6 @@ fn storage() -> Result<PathBuf> {
         .join("serve");
     private_directory(&path)?;
     Ok(path)
-}
-
-pub(super) fn owner() -> Result<File> {
-    let owner = open_lock(&storage()?, "owner.lock")?;
-    owner.try_lock().context("Another rproj Serve session is active or starting. Press Ctrl+C in its original terminal before starting another.")?;
-    Ok(owner)
 }
 
 pub(super) struct Gate {

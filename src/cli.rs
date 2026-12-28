@@ -86,26 +86,26 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<WatchCommand>,
     },
-    /// Serve a saved Rojo project on 127.0.0.1 in this terminal (Windows)
+    /// Serve a saved Rojo project on 127.0.0.1 (Windows)
     ///
     /// Start one session per Windows user. Restore missing tools and packages
     /// separately. Open the Rojo plugin in Studio and connect to the displayed
-    /// address and port. Press Ctrl+C here to stop. External servers stay running.
+    /// address and port. Press Ctrl+C here to stop a foreground session.
+    /// Use "start" to keep serving after this terminal closes. External servers stay running.
     ///
     /// Rojo output streams even without --verbose. Serve uses Windows netstat
     /// to verify the listener. It overrides any network address for this session
     /// and leaves the saved file unchanged.
     #[command(
         help_template = "{about-with-newline}\n[Usage] {usage}\n\n{all-args}{after-help}",
-        after_help = "Examples\n  rproj serve\n  rproj serve --project \"Lobby Room.project.json\" --port 34873"
+        args_conflicts_with_subcommands = true,
+        after_help = "Examples\n  rproj serve\n  rproj serve start --project \"Lobby Room.project.json\" --port 34873"
     )]
     Serve {
-        /// Saved project file. Defaults to default.project.json in the current folder.
-        #[arg(long, value_name = "FILE")]
-        project: Option<std::path::PathBuf>,
-        /// Port for this session. Defaults to the project's servePort or 34872.
-        #[arg(long)]
-        port: Option<std::num::NonZeroU16>,
+        #[command(flatten)]
+        options: ServeOptions,
+        #[command(subcommand)]
+        action: Option<ServeCommand>,
     },
     /// Build a place from the current folder's default.project.json with Rojo on Windows
     ///
@@ -147,6 +147,29 @@ pub enum Command {
         /// Package/tool key to look up. Omit to list everything.
         key: Option<String>,
     },
+}
+
+#[derive(clap::Args)]
+pub struct ServeOptions {
+    /// Saved project file. Defaults to default.project.json in the current folder.
+    #[arg(long, value_name = "FILE")]
+    pub project: Option<std::path::PathBuf>,
+    /// Port for this session. Defaults to the project's servePort or 34872.
+    #[arg(long)]
+    pub port: Option<std::num::NonZeroU16>,
+}
+
+#[derive(Subcommand)]
+pub enum ServeCommand {
+    /// Start a background Rojo server on 127.0.0.1 until stopped or signed out
+    #[command(help_template = "{about-with-newline}\n[Usage] {usage}\n\n{all-args}")]
+    Start(ServeOptions),
+    /// Show the current project, address and port from any folder
+    Status,
+    /// Print recent output from the latest background session
+    Logs,
+    /// Stop the current background session and confirm shutdown
+    Stop,
 }
 
 #[derive(Subcommand)]

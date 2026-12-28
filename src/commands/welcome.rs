@@ -49,7 +49,7 @@ const COMMANDS: &[(&str, &str, &[&str])] = &[
     (
         "🔌",
         "rproj serve",
-        &["Serve a local Rojo project until Ctrl+C (Windows)"],
+        &["Serve locally until Ctrl+C or use start, status, logs and stop (Windows)"],
     ),
     (
         "📦",

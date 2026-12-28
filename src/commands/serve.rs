@@ -1,75 +1,167 @@
-//! Windows foreground Serve. Rojo owns the protocol and all terminal streams.
+//! Foreground and detached Windows Serve share one project gate and Rojo job.
 use std::{
     fs,
     net::{SocketAddrV4, TcpListener},
-    num::NonZeroU16,
     path::{Path, PathBuf},
+    process::Stdio,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use rproj_core::{
     FileState, PresenceState, Realm,
     build::PROJECT_FILE,
-    serve::{Request, Status},
+    serve::{Mode, Request, State, Status},
 };
 
 use super::build::paths;
 use crate::{
+    background_watch::windows::random_token,
+    cli::{ServeCommand, ServeOptions},
     interrupt,
     steps::{jest, wally},
 };
 
+mod background;
 mod compatibility;
 mod listener;
+mod output;
+mod session;
 #[cfg(test)]
 mod tests;
+pub(crate) use background::internal_entry;
 pub(crate) use compatibility::{Access, before_save, build_guard, guard};
 
-pub(crate) fn run(selection: Option<PathBuf>, port: Option<NonZeroU16>) -> Result<()> {
-    interrupt::install()?;
-    let _owner = compatibility::owner()?;
-    let selected = selection.as_deref().unwrap_or(Path::new(PROJECT_FILE));
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+
+pub(crate) fn run(options: ServeOptions, action: Option<ServeCommand>) -> Result<()> {
+    let root = compatibility::storage()?;
+    let runtime = runtime()?;
+    match action {
+        None => {
+            interrupt::install()?;
+            runtime.block_on(serve(&root, random_token()?, Mode::Foreground, options))
+        }
+        Some(ServeCommand::Start(options)) => runtime.block_on(background::start(&root, options)),
+        Some(ServeCommand::Status) => runtime.block_on(session::show(&root, false)),
+        Some(ServeCommand::Stop) => runtime.block_on(session::show(&root, true)),
+        Some(ServeCommand::Logs) => output::show(&root),
+    }
+}
+
+struct Owner<'a> {
+    storage: &'a Path,
+    record: session::Record,
+    pipe: tokio::net::windows::named_pipe::NamedPipeServer,
+    output: output::Output,
+}
+
+impl Owner<'_> {
+    fn publish(&mut self, state: State) -> Result<()> {
+        self.record.session.state = state;
+        let output = self
+            .output
+            .snapshot(self.storage, &self.record.session, true);
+        self.record.publish(self.storage, state)?;
+        output
+    }
+
+    fn background(&self) -> bool {
+        self.record.session.mode == Mode::Background
+    }
+
+    fn note(&mut self, message: String) {
+        if !self.background() {
+            eprintln!("{message}");
+        }
+        self.record.session.message = message;
+    }
+}
+
+async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) -> Result<()> {
+    let gate = (mode == Mode::Foreground)
+        .then(|| session::starting(storage))
+        .transpose()?;
+    let _lock = session::owner(storage)?;
+    drop(gate);
+    let selected = options
+        .project
+        .as_deref()
+        .unwrap_or(Path::new(PROJECT_FILE));
     let project = std::path::absolute(selected)?;
+    let record = session::Record::new(id, mode, &project)?;
+    let mut owner = Owner {
+        storage,
+        pipe: record.listen(true)?,
+        record,
+        output: output::Output::new(),
+    };
+    owner.publish(State::Starting)?;
+    let request = Request {
+        project,
+        port: options.port,
+    };
+    let result = prepare(&mut owner, request, options.project.as_deref()).await;
+    if let Err(error) = &result {
+        let message = &mut owner.record.session.message;
+        if !message.is_empty() {
+            message.push('\n');
+        }
+        message.push_str(&format!("{error:#}"));
+        owner.publish(State::Failed)?;
+    } else {
+        owner.record.session.message.clear();
+        owner.publish(State::Stopped)?;
+        if mode == Mode::Foreground {
+            println!("{}", session::describe(&owner.record.session));
+        }
+    }
+    result
+}
+
+async fn prepare(owner: &mut Owner<'_>, request: Request, selection: Option<&Path>) -> Result<()> {
+    let project = request.project.as_path();
     ensure!(
         project
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|s| s.ends_with(".project.json"))
-            && crate::path_identity::identity(&project, false)?.is_some(),
+            && crate::path_identity::identity(project, false)?.is_some(),
         "Choose a saved Rojo project file with \"--project\". Check \"{}\".",
-        selected.display()
+        project.display()
     );
     let root = project
         .parent()
         .context("Choose a saved Rojo project file.")?;
     let gate = compatibility::Gate::start(root)?;
-    let watch = crate::background_watch::mutation_guard(Some(root), true)
+    let watch = crate::background_watch::windows::serve_guard(root)
         .context("Wait for Watch preparation to finish before starting Serve.")?;
     let rojo = crate::steps::executable("rojo")
         .context("Rojo is missing. Restore Rojo on PATH and retry Serve.")?;
-    let (source, document) = paths::document(&project)?;
-    let status = Request {
-        project: project.clone(),
-        port,
-    }
-    .resolve(&document)?;
+    let (source, document) = paths::document(project)?;
+    let status = request.resolve(&document)?;
+    owner.record.session.address = Some(status.address);
     let mut sources = vec![source];
-    let mounts = paths::serve_mounts(&project, &document["tree"], &mut sources, true)?;
+    let mounts = paths::serve_mounts(project, &document["tree"], &mut sources, true)?;
     packages(root, &mounts)?;
     if let Some(address) = &status.overridden_address {
-        eprintln!(
+        owner.note(format!(
             "Overriding \"serveAddress\" \"{address}\" with \"127.0.0.1\" for this session. The project file is unchanged. Run Rojo directly for network access."
-        );
+        ));
     }
-    available(status.address, selection.as_deref())?;
-    let _active = gate.publish(&project, &mounts)?;
+    available(status.address, selection, owner.background())?;
+    let _active = gate.publish(project, &mounts)?;
     drop(watch);
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(launch(&rojo, root, &status, selection.as_deref(), sources))
+    owner.publish(State::Starting)?;
+    if owner.record.control(&mut owner.pipe, None).await? {
+        return Ok(());
+    }
+    launch(owner, &rojo, root, &status, selection, sources).await
 }
 
 fn packages(root: &Path, mounts: &[PathBuf]) -> Result<()> {
@@ -131,13 +223,14 @@ pub(super) fn prepared(
                 && (!testing
                     || fs::read_to_string(root.join(jest::CONFIG_FILE)).ok()
                         == Some(jest::merged_config(root, project.jest_backend())?)),
-            "Press Ctrl+C in the original Serve terminal before refreshing the Jest configuration."
+            "Stop Serve before refreshing the Jest configuration. Run \"rproj serve stop\" or press Ctrl+C in the original Serve terminal."
         );
     }
     Ok(())
 }
 
-fn busy(address: SocketAddrV4, selection: Option<&Path>) -> anyhow::Error {
+fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> anyhow::Error {
+    let mode = if background { " start" } else { "" };
     let port = address.port();
     let next = TcpListener::bind((*address.ip(), 0))
         .and_then(|listener| listener.local_addr())
@@ -149,18 +242,18 @@ fn busy(address: SocketAddrV4, selection: Option<&Path>) -> anyhow::Error {
         .map(|p| format!(" --project '{}'", p.to_string_lossy().replace('\'', "''")))
         .unwrap_or_default();
     anyhow::anyhow!(
-        "Port {port} is busy. Leave the existing server running and retry in PowerShell with\nrproj serve{flag} --port {next}"
+        "Port {port} is busy. Leave the existing server running and retry in PowerShell with\nrproj serve{mode}{flag} --port {next}"
     )
 }
 
-fn available(address: SocketAddrV4, selection: Option<&Path>) -> Result<()> {
+fn available(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> Result<()> {
     match TcpListener::bind(address) {
         Ok(_) => Ok(()),
         Err(e)
             if e.kind() == std::io::ErrorKind::AddrInUse
                 || e.kind() == std::io::ErrorKind::PermissionDenied =>
         {
-            Err(busy(address, selection))
+            Err(busy(address, selection, background))
         }
         Err(e) => {
             Err(e).with_context(|| format!("Cannot bind to {address}. Check the port and retry."))
@@ -169,6 +262,7 @@ fn available(address: SocketAddrV4, selection: Option<&Path>) -> Result<()> {
 }
 
 async fn launch(
+    owner: &mut Owner<'_>,
     rojo: &Path,
     root: &Path,
     status: &Status,
@@ -185,14 +279,79 @@ async fn launch(
             .args(["serve", "--address", "127.0.0.1", "--port"])
             .arg(address.port().to_string())
             .arg(Path::new(".").join(file));
+        if owner.background() {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+        }
     });
-    command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(
-        windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP.0,
-    ));
+    command
+        .wrap(KillOnDrop)
+        .wrap(JobObject)
+        .wrap(CreationFlags(if owner.background() {
+            windows::Win32::System::Threading::CREATE_NO_WINDOW.0
+        } else {
+            windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP.0
+        }));
     interrupt::check()?;
     let mut child = command
         .spawn()
         .context("Cannot start Rojo. Check the installed tool and retry.")?;
+    if owner.background() {
+        owner
+            .output
+            .drain(child.stdout().take().context("Missing Rojo output.")?);
+        owner
+            .output
+            .drain(child.stderr().take().context("Missing Rojo errors.")?);
+    }
+    let result = supervise(owner, child.as_mut(), status, selection, sources).await;
+    // Terminate only through the job we created. A cached PID never authorizes a kill.
+    let shutdown = async {
+        child
+            .start_kill()
+            .context("Cannot stop the Serve process tree.")?;
+        child
+            .wait()
+            .await
+            .context("Cannot confirm that Serve stopped.")?;
+        if let Ok(Some(process)) = &result {
+            ensure!(
+                listener::owner(address).await? != Some(process.GetProcessId()?),
+                "Cannot confirm release of the Serve listener on {address}."
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let stopped = {
+        let mut wait = std::pin::pin!(tokio::time::timeout(Duration::from_secs(8), shutdown));
+        loop {
+            if let Ok(result) = tokio::time::timeout(Duration::from_millis(50), &mut wait).await {
+                break result;
+            }
+            if owner.record.session.state == State::Stopping {
+                owner.record.control(&mut owner.pipe, None).await?;
+            }
+        }
+    };
+    drop(child);
+    let drained = owner.output.finish().await;
+    stopped.context("Timed out waiting for Serve shutdown.")??;
+    result?;
+    drained
+}
+
+type ListenerProcess = winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>;
+
+async fn supervise(
+    owner: &mut Owner<'_>,
+    child: &mut dyn ChildWrapper,
+    status: &Status,
+    selection: Option<&Path>,
+    sources: Vec<fs::File>,
+) -> Result<Option<ListenerProcess>> {
+    let mut server: Option<ListenerProcess> = None;
+    let address = status.address;
     let leader = child.id().context("Cannot identify the Rojo process.")?;
     // Keep the launcher's identity reserved even if it exits immediately
     // after spawning Rojo and try_wait reaps it before the first probe.
@@ -204,22 +363,17 @@ async fn launch(
     let launched = listener::created(&launcher)?;
     let started = Instant::now();
     let mut startup = Some(sources);
-    let mut server: Option<winsafe::guard::CloseHandleGuard<winsafe::HPROCESS>> = None;
     loop {
+        owner
+            .output
+            .check(owner.storage, &owner.record.session)
+            .await?;
         if interrupt::requested() {
-            child
-                .start_kill()
-                .context("Cannot stop the Serve process tree.")?;
-            child
-                .wait()
-                .await
-                .context("Cannot confirm that Serve stopped.")?;
-            println!("Stopped Serve on {address}.");
-            return Ok(());
+            break;
         }
         if let Some(exit) = child.try_wait()? {
             if startup.is_some() {
-                available(address, selection)?;
+                available(address, selection, owner.background())?;
             }
             bail!(
                 "Rojo exited unexpectedly with {exit}. Check \"{}\", the tool installation and the Rojo output before retrying.",
@@ -228,9 +382,13 @@ async fn launch(
         }
         if let Some(process) = &server {
             ensure!(
-                process.GetExitCodeProcess()? == 259,
+                process.WaitForSingleObject(Some(0))? == winsafe::co::WAIT::TIMEOUT,
                 "The Rojo listener on {address} exited. Check Rojo output and retry Serve."
             );
+            if owner.record.control(&mut owner.pipe, Some(process)).await? {
+                break;
+            }
+            continue;
         } else {
             let mut probe = std::pin::pin!(listener::probe(address, leader, launched));
             let state = loop {
@@ -249,22 +407,34 @@ async fn launch(
                     }
                     break result?;
                 }
+                if owner.record.control(&mut owner.pipe, None).await? {
+                    owner.publish(State::Stopping)?;
+                    return Ok(None);
+                }
             };
             match state {
                 listener::State::Waiting => {}
-                listener::State::Busy => return Err(busy(address, selection)
+                listener::State::Busy => return Err(busy(address, selection, owner.background())
                     .context("Cannot verify the listener's process tree. If using nested launchers, retry with Rojo directly on PATH.")),
                 listener::State::Owned(process) => {
                     server = Some(process);
                     drop(startup.take());
-                    println!(
-                        "Serving \"{}\" on {address}. Press Ctrl+C here to stop.",
-                        status.project.display()
-                    );
-                    println!("Connect separately with the Rojo plugin in Roblox Studio.");
+                    owner.publish(State::Serving)?;
+                    if !owner.background() {
+                        println!("Serving \"{}\" on {address}. Press Ctrl+C here to stop.", status.project.display());
+                        println!("Connect separately with the Rojo plugin in Roblox Studio.");
+                    }
                 }
             }
         }
-        tokio::time::sleep(Duration::from_millis(75)).await;
+        if owner
+            .record
+            .control(&mut owner.pipe, server.as_ref())
+            .await?
+        {
+            break;
+        }
     }
+    owner.publish(State::Stopping)?;
+    Ok(server)
 }
