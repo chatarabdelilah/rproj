@@ -873,7 +873,12 @@ fn real_remap() {
     fs::write(&child, "{").unwrap();
     std::thread::sleep(Duration::from_millis(300));
     drop(gate);
-    for broken in ["{", "{}", r#"{"tree":null}"#] {
+    for broken in [
+        "{",
+        "{}",
+        r#"{"tree":null}"#,
+        r#"{"tree":{"Scripts":{"$path":42}}}"#,
+    ] {
         fs::write(&child, broken).unwrap();
         failure(
             &mut f.command(&["build", "-o", "lobby/blocked.rbxl"]),

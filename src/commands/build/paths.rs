@@ -142,7 +142,7 @@ pub(crate) fn resolved(path: &Path) -> Result<PathBuf> {
 
 pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<PathBuf> {
     let resolved_output = resolved(output)?;
-    for source in mounts(root, tree, true)? {
+    for source in mounts(root, tree, true, &mut false)? {
         ensure!(
             !rproj_core::serve::synced(&resolved_output, &source),
             "Choose a place outside the Rojo source path \"{}\".",
@@ -172,9 +172,14 @@ pub(super) fn destination(root: &Path, output: &Path, tree: &Value) -> Result<Pa
     Ok(PathBuf::from(drive))
 }
 
-fn mounts(root: &Path, tree: &Value, require_sources: bool) -> Result<Vec<PathBuf>> {
+fn mounts(
+    root: &Path,
+    tree: &Value,
+    require_sources: bool,
+    incomplete: &mut bool,
+) -> Result<Vec<PathBuf>> {
     let mut sources = Vec::new();
-    collect_mounts(root, &mut sources, tree, require_sources)?;
+    collect_mounts(root, &mut sources, tree, require_sources, incomplete)?;
     Ok(sources)
 }
 
@@ -194,6 +199,7 @@ pub(crate) fn serve_mounts(
         project.parent().context("Missing Serve project folder.")?,
         tree,
         require_sources,
+        &mut incomplete,
     )?;
     let mut pending = sources.clone();
     while let Some(path) = pending.pop() {
@@ -247,6 +253,7 @@ pub(crate) fn serve_mounts(
             path.parent().context("Missing nested project folder.")?,
             &doc["tree"],
             require_sources,
+            &mut incomplete,
         )?;
         pending.extend(nested.iter().cloned());
         sources.extend(nested);
@@ -265,6 +272,7 @@ fn collect_mounts(
     sources: &mut Vec<PathBuf>,
     node: &Value,
     require_sources: bool,
+    incomplete: &mut bool,
 ) -> Result<()> {
     let Some(node) = node.as_object() else {
         return Ok(());
@@ -272,10 +280,14 @@ fn collect_mounts(
     for (name, value) in node {
         if name == "$path" {
             let optional = value.get("optional");
-            let mount = optional
-                .unwrap_or(value)
-                .as_str()
-                .context("Fix \"$path\" in the selected Rojo project.")?;
+            let Some(mount) = optional.unwrap_or(value).as_str() else {
+                ensure!(
+                    !require_sources,
+                    "Fix \"$path\" in the selected Rojo project."
+                );
+                *incomplete = true;
+                continue;
+            };
             let source = resolved(&root.join(mount))?;
             ensure!(
                 !require_sources || optional.is_some() || source.try_exists()?,
@@ -283,7 +295,7 @@ fn collect_mounts(
             );
             sources.push(source);
         } else if !name.starts_with('$') {
-            collect_mounts(root, sources, value, require_sources)?;
+            collect_mounts(root, sources, value, require_sources, incomplete)?;
         }
     }
     Ok(())

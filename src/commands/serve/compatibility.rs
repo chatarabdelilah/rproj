@@ -257,16 +257,23 @@ pub(super) fn observe(
     let path = checked_path(dir, project);
     let project = project.to_owned();
     let (stop, receiver) = mpsc::channel();
+    // Editors can replace a document without changing its size or timestamp.
+    // Read only project documents, never the source files they reference.
     let stamps = |paths: &[PathBuf]| {
         paths
             .iter()
             .map(|p| {
-                let metadata = p.metadata().ok()?;
-                Some((metadata.modified().ok()?, metadata.len()))
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(OPEN_REPARSE_POINT)
+                    .open(p)
+                    .ok()?;
+                let mut hash = blake3::Hasher::new();
+                std::io::copy(&mut file, &mut hash).ok()?;
+                Some(hash.finalize())
             })
             .collect::<Vec<_>>()
     };
-    // Take the initial timestamps while the launch documents are pinned.
     let mut last = stamps(&projects);
     std::thread::Builder::new().spawn(move || {
         while let Err(RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_millis(100))
@@ -276,9 +283,21 @@ pub(super) fn observe(
                 continue;
             }
             let mut next = vec![project.clone()];
-            let Ok((current, incomplete)) = inspect_mounts(&project, None, &mut next) else {
+            let Ok((current, mut incomplete)) = inspect_mounts(&project, None, &mut next) else {
                 continue;
             };
+            // A directory mount discovers its default project by presence.
+            // Keep observing it during the gap in an editor replacement.
+            for (file, stamp) in projects.iter().zip(&before) {
+                if stamp.is_none()
+                    && file.ends_with(rproj_core::build::PROJECT_FILE)
+                    && current.iter().any(|source| file.starts_with(source))
+                    && !next.contains(file)
+                {
+                    next.push(file.clone());
+                    incomplete = true;
+                }
+            }
             // Serialize only the short cache update, independently of
             // Build's output lock. A concurrent save needs another scan.
             let after = stamps(&next);
@@ -396,6 +415,61 @@ pub(crate) fn guard(root: &Path, operation: Operation<'_>) -> Result<Access> {
         check_operation(&[], operation)?;
     }
     Ok(access)
+}
+
+#[test]
+fn observe_directory_project_replacements_with_preserved_timestamps() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let project = root.join("game.project.json");
+    let feature = root.join("feature");
+    fs::create_dir(&feature).unwrap();
+    let child = feature.join(rproj_core::build::PROJECT_FILE);
+    fs::write(&project, r#"{"tree":{"Feature":{"$path":"feature"}}}"#).unwrap();
+    let save = |target: &str| {
+        let doc = serde_json::json!({"tree":{"Shared":{"$path":target}}});
+        fs::write(&child, doc.to_string()).unwrap();
+    };
+    save("../A");
+    let modified = child.metadata().unwrap().modified().unwrap();
+    let mut projects = vec![project.clone()];
+    let (mounts, _) = inspect_mounts(&project, None, &mut projects).unwrap();
+    let _active = Gate::start(root)
+        .unwrap()
+        .publish(&project, &mounts)
+        .unwrap();
+    let dir = storage().unwrap();
+    let _observer = observe(&dir, &project, projects).unwrap();
+    let wait = |name: &str| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let gate = open_lock(&dir, "mapping.lock").unwrap();
+            gate.lock().unwrap();
+            let file = File::open(checked_path(&dir, &project)).unwrap();
+            let cached: Vec<PathBuf> = serde_json::from_reader(file).unwrap();
+            drop(gate);
+            if cached.iter().any(|source| source.ends_with(name)) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Missing remap to {name}"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    };
+    save("../B");
+    OpenOptions::new()
+        .write(true)
+        .open(&child)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    wait("B");
+    fs::remove_file(&child).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    save("../C");
+    wait("C");
 }
 
 #[test]
