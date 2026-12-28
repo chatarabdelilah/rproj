@@ -56,7 +56,22 @@ pub(super) fn project(root: &Path) -> Result<(File, Value)> {
 }
 
 pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
-    let mut file = OpenOptions::new()
+    let file = open_document(path)?;
+    let value = parse_document(path, &file)?;
+    Ok((file, value))
+}
+
+// Keep even a malformed mapping stable if the caller needs to fall back
+// to the last verified paths while a conflicting operation runs.
+pub(crate) fn pinned_document(path: &Path, pins: &mut Vec<File>) -> Result<Value> {
+    let file = open_document(path)?;
+    let result = parse_document(path, &file);
+    pins.push(file);
+    result
+}
+
+fn open_document(path: &Path) -> Result<File> {
+    OpenOptions::new()
         .read(true)
         .share_mode(1)
         .custom_flags(0x0020_0000)
@@ -66,15 +81,18 @@ pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
                 "Check \"{}\" and close any writer before retrying.",
                 path.display()
             )
-        })?;
-    let document: Value = serde_json::from_reader(&mut file)
+        })
+}
+
+fn parse_document(path: &Path, file: &File) -> Result<Value> {
+    let document: Value = serde_json::from_reader(file)
         .with_context(|| format!("Fix the JSON in \"{}\" and retry.", path.display()))?;
     ensure!(
         document["tree"].is_object(),
         "Add a valid \"tree\" to \"{}\".",
         path.display()
     );
-    Ok((file, document))
+    Ok(document)
 }
 
 // Resolve existing spellings (including DOS short names) before comparing the
@@ -186,8 +204,7 @@ pub(crate) fn serve_mounts(
         {
             continue;
         }
-        let (pin, doc) = document(&path)?;
-        pins.push(pin);
+        let doc = pinned_document(&path, pins)?;
         let nested = mounts(
             path.parent().context("Missing nested project folder.")?,
             &doc["tree"],

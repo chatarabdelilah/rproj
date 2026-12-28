@@ -70,10 +70,10 @@ impl Gate {
         let dir = storage()?;
         let _gate = outputs(&dir, None)?;
         for file in reservations(&dir, "preparing")? {
-            let root: PathBuf = serde_json::from_reader(file)?;
+            let (root, configuring): (PathBuf, bool) = serde_json::from_reader(file)?;
             anyhow::ensure!(
-                !rproj_core::serve::overlaps_preparation(mounts, &root),
-                "Wait for dependency preparation in a synced folder to finish before starting Serve."
+                !overlaps(mounts, &root, configuring),
+                "Wait for dependency or configuration changes in a synced folder to finish before starting Serve."
             );
         }
         for file in reservations(&dir, "output")? {
@@ -226,8 +226,7 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
     let path = checked_path(dir, project);
     let mut inspect = || -> Result<Vec<PathBuf>> {
-        let (source, doc) = super::paths::document(project)?;
-        pins.push(source);
+        let doc = super::paths::pinned_document(project, pins)?;
         super::paths::serve_mounts(project, &doc["tree"], pins, false)
     };
     // Older foreground owners have only the original reservation.
@@ -244,10 +243,7 @@ fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Ve
         Err(error)
             if error
                 .downcast_ref::<serde_json::Error>()
-                .is_some_and(|e| !e.is_io())
-                || error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
+                .is_some_and(|e| !e.is_io()) =>
         {
             return previous
                 .context("Cannot verify the last Serve mapping. Check the project and retry.");
@@ -271,8 +267,17 @@ pub(crate) struct Access {
     active: bool,
 }
 
+fn overlaps(mounts: &[PathBuf], root: &Path, configuring: bool) -> bool {
+    rproj_core::serve::overlaps_preparation(mounts, root)
+        || (configuring && rproj_core::serve::overlaps_configuration(mounts, root))
+}
+
 impl Access {
     pub(crate) fn new(root: &Path) -> Result<Self> {
+        Self::reserve(root, false)
+    }
+
+    fn reserve(root: &Path, configuring: bool) -> Result<Self> {
         let gate = Gate::open(root)?;
         gate.lock
             .try_lock_shared()
@@ -289,16 +294,19 @@ impl Access {
                 break;
             }
             let (project, mounts): (PathBuf, Vec<PathBuf>) = serde_json::from_reader(file)?;
-            let overlaps =
-                |paths: &[PathBuf]| rproj_core::serve::overlaps_preparation(paths, &root);
-            active = overlaps(&mounts) || overlaps(&current_mounts(&dir, &project, &mut pins)?);
+            active = overlaps(&mounts, &root, configuring)
+                || overlaps(
+                    &current_mounts(&dir, &project, &mut pins)?,
+                    &root,
+                    configuring,
+                );
         }
         if active {
             pins.clear();
         } else {
             let id = crate::background_watch::windows::random_token()?;
             let file = reserve(&dir.join(format!("{id}.preparing")))?;
-            serde_json::to_writer(&file, &root)?;
+            serde_json::to_writer(&file, &(root, configuring))?;
             pins.push(file);
         }
         Ok(Self {
@@ -314,7 +322,7 @@ impl Access {
 }
 
 pub(crate) fn guard(root: &Path, operation: Operation<'_>) -> Result<Access> {
-    let access = Access::new(root)?;
+    let access = Access::reserve(root, true)?;
     if access.serving() {
         check_operation(&[], operation)?;
     }

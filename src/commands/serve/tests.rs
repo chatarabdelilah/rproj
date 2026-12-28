@@ -440,9 +440,18 @@ fn background() {
     fs::write(&record, original).unwrap();
     failure(&mut command(&stop), "Restart Serve manually");
     success(&mut command(&status), "Serve failed");
+    failure(&mut command(&start), &retry_prefix(&f));
+    let other = Fixture::new();
+    success(command(&logs).current_dir(&other.root), &retry_prefix(&f));
+    success(command(&status).current_dir(&other.root), &retry_prefix(&f));
+    let default = f
+        .root
+        .join(PROJECT_FILE)
+        .to_string_lossy()
+        .replace('\'', "''");
     failure(
-        &mut command(&start),
-        "rproj serve start --project 'Lobby''s 日本 Room.project.json' --port ",
+        &mut command(&["serve", "start", "--port", &selected.to_string()]),
+        &format!("rproj serve start --project '{default}' --port "),
     );
     assert!(TcpStream::connect(replacement.local_addr().unwrap()).is_ok());
     drop(replacement);
@@ -498,6 +507,40 @@ fn background() {
     );
     success(&mut command(&status), "Cannot save Serve logs");
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    failure(&mut command(&start), "Cannot save Serve logs");
+    failure(&mut command(&logs), "Recent output is unavailable");
+}
+
+fn retry_prefix(f: &Fixture) -> String {
+    let project = f.root.join(CUSTOM).to_string_lossy().replace('\'', "''");
+    format!("rproj serve start --project '{project}' --port ")
+}
+
+#[test]
+fn large_diagnostics_fit_the_status_and_log_reader() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let mut record = session::Record::new(random_token().unwrap(), Mode::Background, root).unwrap();
+    record.session.message = format!("Missing {}\nRetry.", "日本語\u{1}".repeat(150_000));
+    let runtime = runtime().unwrap();
+    let _runtime = runtime.enter();
+    let mut owner = Owner {
+        storage: root,
+        deadline: Instant::now(),
+        pipe: record.listen(true).unwrap(),
+        record,
+        output: output::Output::new(),
+    };
+    owner.publish(State::Failed).unwrap();
+    let last = session::read::<session::Record>(root, session::RECORD)
+        .unwrap()
+        .unwrap();
+    assert!(last.session.message.starts_with("Missing "));
+    assert!(last.session.message.ends_with("Retry."));
+    let log = session::read::<serde_json::Value>(root, "background.json")
+        .unwrap()
+        .unwrap();
+    assert_eq!(log["session"]["message"], last.session.message);
 }
 
 // Like the Watch lifecycle test, run the launcher from a normal Windows job.
@@ -637,8 +680,38 @@ fn preparation_checks_saved_mount_edits_and_pins_nested_projects() {
     fs::write(&nested, "{").unwrap();
     assert!(Access::new(&other.root).unwrap().serving());
     let unrelated = Fixture::new();
-    assert!(!Access::new(&unrelated.root).unwrap().serving());
+    let access = Access::new(&unrelated.root).unwrap();
+    assert!(!access.serving());
+    assert!(fs::write(&nested, r#"{"tree":{}}"#).is_err());
+    drop(access);
     fs::write(&nested, r#"{"tree":{}}"#).unwrap();
+    assert!(!Access::new(&other.root).unwrap().serving());
+    fs::write(&project, "{").unwrap();
+    let access = Access::new(&other.root).unwrap();
+    assert!(!access.serving());
+    assert!(fs::write(&project, r#"{"tree":{}}"#).is_err());
+    drop(access);
+    fs::write(&project, r#"{"tree":{}}"#).unwrap();
+}
+
+#[test]
+fn configuration_guards_direct_file_mounts_in_both_orders() {
+    use rproj_core::serve::Operation;
+    let game = Fixture::new();
+    let other = Fixture::new();
+    let config = other.root.join("rproj.toml");
+    fs::write(&config, "").unwrap();
+    let mounts = [config.canonicalize().unwrap()];
+    let publish = || {
+        compatibility::Gate::start(&game.root)
+            .unwrap()
+            .publish(&game.root.join(PROJECT_FILE), &mounts)
+    };
+    let access = guard(&other.root, Operation::Configure).unwrap();
+    assert!(publish().is_err());
+    drop(access);
+    let _active = publish().unwrap();
+    assert!(guard(&other.root, Operation::Configure).is_err());
     assert!(!Access::new(&other.root).unwrap().serving());
 }
 
@@ -814,19 +887,28 @@ fn real_background() {
     let doc = f.custom(addr.port());
     let error = failure(&mut f.command(&start), "busy");
     let retry = error
-        .split_once("rproj serve start --project 'Lobby''s 日本 Room.project.json' --port ")
+        .split_once(&retry_prefix(&f))
         .unwrap()
         .1
         .split_whitespace()
         .next()
         .unwrap();
     let endpoint = format!("127.0.0.1:{retry}");
+    let other = Fixture::new();
+    let project = f.root.join(CUSTOM);
     let started = success(
-        &mut f.command(&["serve", "start", "--project", CUSTOM, "--port", retry]),
+        f.command(&[
+            "serve",
+            "start",
+            "--project",
+            project.to_str().unwrap(),
+            "--port",
+            retry,
+        ])
+        .current_dir(&other.root),
         "Overriding",
     );
     assert!(started.contains(&endpoint));
-    let other = Fixture::new();
     let live = success(f.command(&status).current_dir(&other.root), &endpoint);
     assert!(live.contains(CUSTOM));
     verify_edit(

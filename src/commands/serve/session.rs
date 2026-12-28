@@ -18,7 +18,7 @@ use tokio::{
 
 use crate::background_watch::windows::{lock_state, open_lock, random_token};
 
-const RECORD: &str = "session.json";
+pub(super) const RECORD: &str = "session.json";
 const UNRESPONSIVE: &str = "Serve is unresponsive. Cannot verify the current owner. Check \"rproj serve status\" before retrying.";
 const FOREGROUND: &str = "Press Ctrl+C in the original Serve terminal to stop.";
 const POLL: Duration = Duration::from_millis(40);
@@ -83,6 +83,17 @@ fn held(root: &Path) -> Result<bool> {
 }
 
 impl Record {
+    // Both session and log snapshots must fit the bounded JSON reader even
+    // after escaping arbitrary project text. Keep the error and recovery.
+    pub fn bound_message(&mut self) {
+        let message = &mut self.session.message;
+        if message.len() > 64 * 1024 {
+            let first = message.floor_char_boundary(16 * 1024);
+            let last = message.ceil_char_boundary(message.len() - 47 * 1024);
+            message.replace_range(first..last, "\n[...]\n");
+        }
+    }
+
     pub fn new(id: String, mode: Mode, project: &Path) -> Result<Self> {
         Ok(Self {
             session: Session {
@@ -98,6 +109,7 @@ impl Record {
     }
 
     pub fn publish(&mut self, root: &Path, state: State) -> Result<()> {
+        self.bound_message();
         #[cfg(test)]
         if state == State::Stopping
             && let Ok(barrier) = File::open(root.join("delay-status"))

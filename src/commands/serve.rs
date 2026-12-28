@@ -65,6 +65,7 @@ struct Owner<'a> {
 impl Owner<'_> {
     fn publish(&mut self, state: State) -> Result<()> {
         self.record.session.state = state;
+        self.record.bound_message();
         let output = self.output.snapshot(self.storage, &self.record.session);
         if let Err(error) = &output {
             let message = &mut self.record.session.message;
@@ -115,7 +116,12 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         project,
         port: options.port,
     };
-    let result = run_owner(&mut owner, request, options.project.as_deref()).await;
+    // Background errors and retry commands can be viewed from any folder.
+    let selection = match mode {
+        Mode::Background => Some(request.project.clone()),
+        Mode::Foreground => options.project,
+    };
+    let result = run_owner(&mut owner, request, selection.as_deref()).await;
     // Join the periodic writer even on failure. Never let a late write
     // replace terminal output or escape this session's ownership.
     let result = result.and(owner.output.flush().await);

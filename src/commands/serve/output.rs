@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use rproj_core::serve::{Mode, Session, State};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -27,7 +27,18 @@ struct Log {
 }
 
 pub(super) fn show(root: &Path) -> Result<()> {
-    if let Some(log) = session::read::<Log>(root, LOG)? {
+    let log = session::read::<Log>(root, LOG)?;
+    if let Some(latest) = session::read::<session::Record>(root, session::RECORD)?
+        && latest.session.mode == Mode::Background
+    {
+        ensure!(
+            log.as_ref()
+                .is_some_and(|log| log.session.id == latest.session.id),
+            "Recent output is unavailable for this background session. Run \"rproj serve status\".\n{}",
+            latest.session.message
+        );
+    }
+    if let Some(log) = log {
         println!(
             "Recent background output for \"{}\".",
             log.session.project.display()

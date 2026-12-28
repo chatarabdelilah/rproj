@@ -104,6 +104,31 @@ pub fn overlaps_preparation(mounts: &[PathBuf], project: &Path) -> bool {
         .any(|path| overlaps(&path) || path.canonicalize().is_ok_and(|target| overlaps(&target)))
 }
 
+/// Configure and Upgrade can change files outside the dependency trees.
+/// A custom project can mount an individual file or its parent directory.
+pub fn overlaps_configuration(mounts: &[PathBuf], project: &Path) -> bool {
+    let overlaps = |path: &Path| mounts.iter().any(|m| synced(path, m) || synced(m, path));
+    [
+        "rproj.toml",
+        "wally.toml",
+        "rokit.toml",
+        "selene.toml",
+        "stylua.toml",
+        "default.project.json",
+        ".gitignore",
+        ".luaurc",
+        "tests/.luaurc",
+        ".vscode/settings.json",
+        ".github/workflows/ci.yml",
+        ".lute/check.luau",
+        "testez.yml",
+        "testez-companion.toml",
+    ]
+    .iter()
+    .map(|name| project.join(name))
+    .any(|path| overlaps(&path) || path.canonicalize().is_ok_and(|target| overlaps(&target)))
+}
+
 #[derive(Clone, Copy)]
 pub enum Operation<'a> {
     Configure,
