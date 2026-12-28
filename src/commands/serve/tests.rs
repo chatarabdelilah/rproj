@@ -561,7 +561,7 @@ fn outside(test: &str) -> bool {
     }
     let temp = tempfile::tempdir().unwrap();
     let script = temp.path().join("test.ps1");
-    let quote = |s: &str| s.replace('\'', "''");
+    let quote = quote_powershell;
     let exe = std::env::current_exe().unwrap();
     fs::write(&script, format!(r#"{bom}
 $env:RPROJ_TEST_SERVE_LAUNCHER = '1'
@@ -836,6 +836,51 @@ fn real_rojo() {
     verify_edit(&f.root.join("src/Hello.luau"), 34872, "original");
     stop_foreground(session, 34872);
     real_custom(&f, &path);
+}
+
+#[test]
+#[ignore = "requires installed Rojo on PATH"]
+fn real_remap() {
+    let f = Fixture::new();
+    fs::write(
+        f.root.join(PROJECT_FILE),
+        r#"{"name":"Build","tree":{"$className":"DataModel"}}"#,
+    )
+    .unwrap();
+    let child = f.root.join("nested.project.json");
+    let project = f.root.join(CUSTOM);
+    fs::write(&project, r#"{"name":"Game","tree":{"$className":"DataModel","ReplicatedStorage":{"$path":"nested.project.json"}}}"#).unwrap();
+    let change = |mount: &str| {
+        fs::write(&child,serde_json::json!({"name":"ReplicatedStorage","tree":{"$className":"ReplicatedStorage","Scripts":{"$path":mount}}}).to_string()).unwrap()
+    };
+    change("src");
+    let port = port();
+    let path = std::env::var("PATH").unwrap();
+    let foreground = f.start(
+        &["serve", "--project", CUSTOM, "--port", &port.to_string()],
+        &path,
+    );
+    // Neither edit invokes a guard. Rojo can retain either the original
+    // tree or the last valid remap across the malformed save.
+    change("lobby");
+    std::thread::sleep(Duration::from_secs(2));
+    for broken in ["{", "{}", r#"{"tree":null}"#] {
+        fs::write(&child, broken).unwrap();
+        failure(
+            &mut f.command(&["build", "-o", "lobby/blocked.rbxl"]),
+            "synced path",
+        );
+        failure(
+            &mut f.command(&["build", "-o", "src/blocked.rbxl"]),
+            "synced path",
+        );
+        let unrelated = Fixture::new();
+        success(
+            f.command(&["build"]).current_dir(&unrelated.root),
+            "Saved place",
+        );
+    }
+    stop_foreground(foreground, port);
 }
 
 fn verify_edit(file: &Path, port: u16, original: &str) {

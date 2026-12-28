@@ -6,6 +6,8 @@ use std::{
     io::ErrorKind,
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    sync::mpsc::{self, RecvTimeoutError},
+    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -224,14 +226,81 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 // A saved edit can change the mapping while Rojo is watching. Keep the
 // checked project and its nested project files stable through the write.
 fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
+    let (current, incomplete) = inspect_mounts(project, pins, &mut Vec::new())?;
+    remember(&checked_path(dir, project), current, incomplete)
+}
+
+fn inspect_mounts(
+    project: &Path,
+    pins: &mut Vec<File>,
+    projects: &mut Vec<PathBuf>,
+) -> Result<(Vec<PathBuf>, bool)> {
+    match super::paths::pinned_document(project, pins) {
+        Ok(doc) => super::paths::serve_mounts(project, &doc["tree"], pins, false, projects),
+        Err(error) if super::paths::malformed(&error) => Ok((Vec::new(), true)),
+        Err(error) => Err(error),
+    }
+}
+
+// Rojo can load a remap and keep serving it through a later malformed
+// save, even if nobody ran Build or Watch between those edits. Observe
+// project file changes independently. Guarded operations still inspect
+// the current documents synchronously and pin them through publication.
+pub(super) fn observe(
+    dir: &Path,
+    project: &Path,
+    mut projects: Vec<PathBuf>,
+) -> Result<mpsc::Sender<()>> {
+    let gate = open_lock(dir, "outputs.lock")?;
     let path = checked_path(dir, project);
-    let (mut current, incomplete) = match super::paths::pinned_document(project, pins) {
-        Ok(doc) => super::paths::serve_mounts(project, &doc["tree"], pins, false)?,
-        Err(error) if super::paths::malformed(&error) => (Vec::new(), true),
-        Err(error) => return Err(error),
+    let project = project.to_owned();
+    let (stop, receiver) = mpsc::channel();
+    let stamps = |paths: &[PathBuf]| {
+        paths
+            .iter()
+            .map(|p| {
+                let metadata = p.metadata().ok()?;
+                Some((metadata.modified().ok()?, metadata.len()))
+            })
+            .collect::<Vec<_>>()
     };
+    // Take the initial timestamps while the launch documents are pinned.
+    let mut last = stamps(&projects);
+    std::thread::Builder::new().spawn(move || {
+        while let Err(RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_millis(100))
+        {
+            if stamps(&projects) == last {
+                continue;
+            }
+            let mut pins = Vec::new();
+            let mut next = vec![project.clone()];
+            let Ok((current, incomplete)) = inspect_mounts(&project, &mut pins, &mut next) else {
+                continue;
+            };
+            // Never delay an active Build or hold the shared reservation
+            // lock during a filesystem scan. Retry contention on the next tick.
+            if gate.try_lock().is_err() {
+                continue;
+            }
+            if !matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                break;
+            }
+            let saved = remember(&path, current, incomplete);
+            if gate.unlock().is_err() {
+                break;
+            }
+            if saved.is_ok() {
+                projects = next;
+                last = stamps(&projects);
+            }
+        }
+    })?;
+    Ok(stop)
+}
+
+fn remember(path: &Path, mut current: Vec<PathBuf>, incomplete: bool) -> Result<Vec<PathBuf>> {
     // Older foreground owners have only the original reservation.
-    let file = match File::open(&path) {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if !incomplete && e.kind() == ErrorKind::NotFound => return Ok(current),
         Err(e) => return Err(e.into()),

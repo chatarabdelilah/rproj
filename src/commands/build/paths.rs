@@ -87,11 +87,13 @@ fn open_document(path: &Path) -> Result<File> {
 fn parse_document(path: &Path, file: &File) -> Result<Value> {
     let document: Value = serde_json::from_reader(file)
         .with_context(|| format!("Fix the JSON in \"{}\" and retry.", path.display()))?;
-    ensure!(
-        document["tree"].is_object(),
-        "Add a valid \"tree\" to \"{}\".",
-        path.display()
-    );
+    if !document["tree"].is_object() {
+        return Err(<serde_json::Error as serde::de::Error>::custom(format!(
+            "Add a valid \"tree\" to \"{}\".",
+            path.display()
+        ))
+        .into());
+    }
     Ok(document)
 }
 
@@ -169,6 +171,7 @@ pub(crate) fn serve_mounts(
     tree: &Value,
     pins: &mut Vec<File>,
     require_sources: bool,
+    projects: &mut Vec<PathBuf>,
 ) -> Result<(Vec<PathBuf>, bool)> {
     let mut incomplete = false;
     let mut seen = std::collections::HashSet::from([project.canonicalize()?]);
@@ -205,6 +208,7 @@ pub(crate) fn serve_mounts(
         {
             continue;
         }
+        projects.push(path.clone());
         let doc = match pinned_document(&path, pins) {
             Ok(doc) => doc,
             // A malformed child must not hide valid edits in its parent or

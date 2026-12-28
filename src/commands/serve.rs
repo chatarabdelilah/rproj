@@ -146,7 +146,7 @@ struct Prepared {
     rojo: PathBuf,
     status: Status,
     sources: Vec<fs::File>,
-    reservation: Result<compatibility::Active>,
+    reservation: Result<(compatibility::Active, std::sync::mpsc::Sender<()>)>,
 }
 
 async fn run_owner(
@@ -251,14 +251,24 @@ fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Resu
     let (source, document) = paths::document(project)?;
     let status = request.resolve(&document)?;
     let mut sources = vec![source];
-    let (mounts, _) = paths::serve_mounts(project, &document["tree"], &mut sources, true)?;
+    let mut projects = vec![project.to_owned()];
+    let (mounts, _) = paths::serve_mounts(
+        project,
+        &document["tree"],
+        &mut sources,
+        true,
+        &mut projects,
+    )?;
     let _watch = crate::background_watch::windows::serve_guard(root, &mounts)
         .context("Wait for Watch preparation to finish before starting Serve.")?;
     packages(root, &mounts)?;
     // Report a busy port before waiting for a Build reservation. Keep the
     // selected address and override guidance even on a failed reservation.
-    let reservation = available(status.address, selection, background)
-        .and_then(|()| gate.publish(project, &mounts));
+    let reservation = available(status.address, selection, background).and_then(|()| {
+        let active = gate.publish(project, &mounts)?;
+        let observer = compatibility::observe(&compatibility::storage()?, project, projects)?;
+        Ok((active, observer))
+    });
     Ok(Prepared {
         rojo,
         status,
@@ -332,6 +342,18 @@ pub(super) fn prepared(
     Ok(())
 }
 
+// PowerShell treats the four typographic apostrophes as delimiters too.
+fn quote_powershell(value: &str) -> String {
+    let mut quoted = String::new();
+    for c in value.chars() {
+        if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted
+}
+
 fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> anyhow::Error {
     let mode = if background { " start" } else { "" };
     let port = address.port();
@@ -342,17 +364,7 @@ fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> an
         .filter(|p| *p != port)
         .unwrap_or(if port == u16::MAX { port - 1 } else { port + 1 });
     let flag = selection
-        .map(|p| {
-            // PowerShell treats the four typographic apostrophes as delimiters too.
-            let mut quoted = String::new();
-            for c in p.to_string_lossy().chars() {
-                if matches!(c, '\'' | '\u{2018}'..='\u{201b}') {
-                    quoted.push(c);
-                }
-                quoted.push(c);
-            }
-            format!(" --project '{quoted}'")
-        })
+        .map(|p| format!(" --project '{}'", quote_powershell(&p.to_string_lossy())))
         .unwrap_or_default();
     anyhow::anyhow!(
         "Port {port} is busy. Leave the existing server running and retry in PowerShell with\nrproj serve{mode}{flag} --port {next}"
