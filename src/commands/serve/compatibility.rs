@@ -106,7 +106,7 @@ fn live(path: &Path) -> Result<bool> {
 fn reserve(path: &Path) -> Result<File> {
     anyhow::ensure!(
         !live(path)?,
-        "Another operation holds this reservation. Retry when it finishes."
+        "Cannot reserve this path. Wait for the other operation to finish and retry."
     );
     OpenOptions::new()
         .write(true)
@@ -125,11 +125,7 @@ fn reservations(dir: &Path, extension: &str) -> Result<Vec<File>> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        let internal = match extension {
-            "active" => name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit()),
-            "output" => name.parse::<u32>().is_ok(),
-            _ => false,
-        };
+        let internal = name.len() == 64 && name.bytes().all(|c| c.is_ascii_hexdigit());
         if internal && path.extension().is_some_and(|ext| ext == extension) && live(&path)? {
             match File::open(path) {
                 Ok(file) => files.push(file),
@@ -146,7 +142,8 @@ pub(crate) fn build_guard(output: &Path) -> Result<Vec<File>> {
     let _gate = outputs(&dir)?;
     let mut pins = Vec::new();
     check_output(&dir, output, &mut pins)?;
-    let file = reserve(&dir.join(format!("{}.output", std::process::id())))?;
+    let id = blake3::hash(output.as_os_str().as_encoded_bytes()).to_hex();
+    let file = reserve(&dir.join(format!("{id}.output")))?;
     serde_json::to_writer(&file, output)?;
     pins.push(file);
     Ok(pins)
@@ -209,7 +206,7 @@ fn orphaned_reservations_cannot_block_a_new_session() {
     let root = tempfile::tempdir().unwrap();
     let gate = Gate::open(root.path()).unwrap();
     fs::write(&gate.live, "incomplete").unwrap();
-    let output = storage().unwrap().join("123.output");
+    let output = gate.live.with_extension("output");
     fs::write(&output, "incomplete").unwrap();
     assert!(!Access::new(root.path()).unwrap().serving());
     let owner = Gate::start(root.path())
