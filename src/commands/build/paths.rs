@@ -56,24 +56,26 @@ pub(super) fn project(root: &Path) -> Result<(File, Value)> {
 }
 
 pub(crate) fn document(path: &Path) -> Result<(File, Value)> {
-    let file = open_document(path)?;
+    let file = open_document(path, true)?;
     let value = parse_document(path, &file)?;
     Ok((file, value))
 }
 
 // Keep even a malformed mapping stable if the caller needs to fall back
 // to the last verified paths while a conflicting operation runs.
-pub(crate) fn pinned_document(path: &Path, pins: &mut Vec<File>) -> Result<Value> {
-    let file = open_document(path)?;
+pub(crate) fn serve_document(path: &Path, pins: Option<&mut Vec<File>>) -> Result<Value> {
+    let file = open_document(path, pins.is_some())?;
     let result = parse_document(path, &file);
-    pins.push(file);
+    if let Some(pins) = pins {
+        pins.push(file);
+    }
     result
 }
 
-fn open_document(path: &Path) -> Result<File> {
+fn open_document(path: &Path, pin: bool) -> Result<File> {
     OpenOptions::new()
         .read(true)
-        .share_mode(1)
+        .share_mode(if pin { 1 } else { 7 })
         .custom_flags(0x0020_0000)
         .open(path)
         .with_context(|| {
@@ -95,6 +97,19 @@ fn parse_document(path: &Path, file: &File) -> Result<Value> {
         .into());
     }
     Ok(document)
+}
+
+#[test]
+fn passive_observation_allows_editor_writes_and_replacements() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join(PROJECT_FILE);
+    fs::write(&path, "{}").unwrap();
+    let _observing = open_document(&path, false).unwrap();
+    fs::write(&path, r#"{"tree":{}}"#).unwrap();
+    fs::rename(&path, temp.path().join("old.project.json")).unwrap();
+    fs::write(&path, r#"{"tree":{}}"#).unwrap();
+    let _guarded = open_document(&path, true).unwrap();
+    assert!(fs::write(&path, "{}").is_err());
 }
 
 // Resolve existing spellings (including DOS short names) before comparing the
@@ -169,7 +184,7 @@ fn mounts(root: &Path, tree: &Value, require_sources: bool) -> Result<Vec<PathBu
 pub(crate) fn serve_mounts(
     project: &Path,
     tree: &Value,
-    pins: &mut Vec<File>,
+    mut pins: Option<&mut Vec<File>>,
     require_sources: bool,
     projects: &mut Vec<PathBuf>,
 ) -> Result<(Vec<PathBuf>, bool)> {
@@ -183,7 +198,19 @@ pub(crate) fn serve_mounts(
     let mut pending = sources.clone();
     while let Some(path) = pending.pop() {
         crate::interrupt::check()?;
-        if !seen.insert(path.clone()) || !path.try_exists()? {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let is_project = path
+            .file_name()
+            .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"));
+        if !path.try_exists()? {
+            // Editors can replace a document in separate delete and
+            // create operations. Keep watching the referenced pathname.
+            if is_project {
+                projects.push(path);
+                incomplete = true;
+            }
             continue;
         }
         if path.is_dir() {
@@ -202,14 +229,11 @@ pub(crate) fn serve_mounts(
             }
             continue;
         }
-        if !path
-            .file_name()
-            .is_some_and(|s| s.to_string_lossy().ends_with(".project.json"))
-        {
+        if !is_project {
             continue;
         }
         projects.push(path.clone());
-        let doc = match pinned_document(&path, pins) {
+        let doc = match serve_document(&path, pins.as_deref_mut()) {
             Ok(doc) => doc,
             // A malformed child must not hide valid edits in its parent or
             // siblings. Rechecks union these sources with the prior mapping.

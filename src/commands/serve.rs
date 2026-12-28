@@ -255,7 +255,7 @@ fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Resu
     let (mounts, _) = paths::serve_mounts(
         project,
         &document["tree"],
-        &mut sources,
+        Some(&mut sources),
         true,
         &mut projects,
     )?;

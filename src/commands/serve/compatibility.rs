@@ -87,7 +87,7 @@ impl Gate {
         }
         let file = reserve(&self.live)?;
         serde_json::to_writer(&file, &(project, mounts))?;
-        // Keep the original reservation immutable. Under outputs.lock,
+        // Keep the original reservation immutable. Under mapping.lock,
         // readers can also update the last verified mapping until Serve ends.
         let checked = reserve_with_sharing(&checked_path(&dir, project), 3)?;
         serde_json::to_writer(&checked, mounts)?;
@@ -226,16 +226,18 @@ fn check_output(dir: &Path, output: &Path, pins: &mut Vec<File>) -> Result<()> {
 // A saved edit can change the mapping while Rojo is watching. Keep the
 // checked project and its nested project files stable through the write.
 fn current_mounts(dir: &Path, project: &Path, pins: &mut Vec<File>) -> Result<Vec<PathBuf>> {
-    let (current, incomplete) = inspect_mounts(project, pins, &mut Vec::new())?;
+    let (current, incomplete) = inspect_mounts(project, Some(pins), &mut Vec::new())?;
+    let guard = open_lock(dir, "mapping.lock")?;
+    guard.lock()?;
     remember(&checked_path(dir, project), current, incomplete)
 }
 
 fn inspect_mounts(
     project: &Path,
-    pins: &mut Vec<File>,
+    mut pins: Option<&mut Vec<File>>,
     projects: &mut Vec<PathBuf>,
 ) -> Result<(Vec<PathBuf>, bool)> {
-    match super::paths::pinned_document(project, pins) {
+    match super::paths::serve_document(project, pins.as_deref_mut()) {
         Ok(doc) => super::paths::serve_mounts(project, &doc["tree"], pins, false, projects),
         Err(error) if super::paths::malformed(&error) => Ok((Vec::new(), true)),
         Err(error) => Err(error),
@@ -251,7 +253,7 @@ pub(super) fn observe(
     project: &Path,
     mut projects: Vec<PathBuf>,
 ) -> Result<mpsc::Sender<()>> {
-    let gate = open_lock(dir, "outputs.lock")?;
+    let gate = open_lock(dir, "mapping.lock")?;
     let path = checked_path(dir, project);
     let project = project.to_owned();
     let (stop, receiver) = mpsc::channel();
@@ -269,29 +271,31 @@ pub(super) fn observe(
     std::thread::Builder::new().spawn(move || {
         while let Err(RecvTimeoutError::Timeout) = receiver.recv_timeout(Duration::from_millis(100))
         {
-            if stamps(&projects) == last {
+            let before = stamps(&projects);
+            if before == last {
                 continue;
             }
-            let mut pins = Vec::new();
             let mut next = vec![project.clone()];
-            let Ok((current, incomplete)) = inspect_mounts(&project, &mut pins, &mut next) else {
+            let Ok((current, incomplete)) = inspect_mounts(&project, None, &mut next) else {
                 continue;
             };
-            // Never delay an active Build or hold the shared reservation
-            // lock during a filesystem scan. Retry contention on the next tick.
-            if gate.try_lock().is_err() {
-                continue;
+            // Serialize only the short cache update, independently of
+            // Build's output lock. A concurrent save needs another scan.
+            let after = stamps(&next);
+            let changed = before != stamps(&projects) || projects != next;
+            if gate.lock().is_err() {
+                break;
             }
             if !matches!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty)) {
                 break;
             }
-            let saved = remember(&path, current, incomplete);
+            let saved = remember(&path, current, incomplete || changed);
             if gate.unlock().is_err() {
                 break;
             }
             if saved.is_ok() {
                 projects = next;
-                last = stamps(&projects);
+                last = if changed { Vec::new() } else { after };
             }
         }
     })?;

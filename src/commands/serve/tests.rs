@@ -860,10 +860,19 @@ fn real_remap() {
         &["serve", "--project", CUSTOM, "--port", &port.to_string()],
         &path,
     );
-    // Neither edit invokes a guard. Rojo can retain either the original
-    // tree or the last valid remap across the malformed save.
+    // Neither edit invokes a guard. Hold the output lock through a
+    // temporary removal, a valid remap and the next malformed save.
+    let gate =
+        crate::background_watch::windows::open_lock(&f.storage.join("serve"), "outputs.lock")
+            .unwrap();
+    gate.try_lock().unwrap();
+    fs::remove_file(&child).unwrap();
+    std::thread::sleep(Duration::from_millis(400));
     change("lobby");
     std::thread::sleep(Duration::from_secs(2));
+    fs::write(&child, "{").unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    drop(gate);
     for broken in ["{", "{}", r#"{"tree":null}"#] {
         fs::write(&child, broken).unwrap();
         failure(
