@@ -16,6 +16,7 @@ mod projects;
 mod saved_setups;
 #[cfg(windows)]
 mod self_update;
+mod serve;
 mod settings;
 mod setup;
 mod source_copy;
@@ -312,6 +313,8 @@ enum Event {
     PreferencesSaved(DesktopState, Result<(), String>),
     Inspected(u64, Box<Result<Inspection, String>>),
     Status(Result<WatchStatus, String>),
+    Serve(u64, Result<rproj_core::serve::Report, String>),
+    ServeFiles(u64, Vec<PathBuf>),
     Progress(u64, OperationEvent),
     Unconfirmed(u64),
     RevealFailed(u64, PathBuf, String),
@@ -561,6 +564,7 @@ pub struct Workbench {
     catalog: Vec<CatalogEntry>,
     catalog_error: Option<String>,
     watch: Option<WatchStatus>,
+    serve: serve::Panel,
     querying_status: bool,
     watch_log_request: WatchLogRequest,
     running: Option<(Operation, Cancellation)>,
@@ -725,6 +729,7 @@ impl Workbench {
             catalog: bundled_catalog.unwrap_or_default(),
             catalog_error,
             watch: None,
+            serve: serve::Panel::default(),
             querying_status: false,
             watch_log_request: WatchLogRequest::default(),
             running: None,
@@ -804,6 +809,7 @@ impl Workbench {
     }
 
     fn enter_project(&mut self, path: PathBuf) {
+        self.serve.change_project();
         self.build_review = None;
         self.library.project_changed();
         self.creation.visible = false;
@@ -823,6 +829,7 @@ impl Workbench {
     }
 
     fn close_project(&mut self, cx: &mut Context<Self>) {
+        self.serve.change_project();
         self.build_review = None;
         self.library.project_changed();
         self.switch_workspace(Section::Home);
@@ -854,6 +861,10 @@ impl Workbench {
         std::thread::spawn(move || {
             let result = rproj_core::inspection::inspect_workspace(&path)
                 .and_then(|(snapshot, facts, registry)| {
+                    if cfg!(windows) {
+                        let files = serve::projects(&snapshot.root);
+                        let _ = sender.send(Event::ServeFiles(generation, files));
+                    }
                     if updates {
                         let entries = rproj_core::updates::local_entries(&snapshot, registry);
                         let _ = sender.send(Event::UpdatesInventory(
@@ -913,6 +924,7 @@ impl Workbench {
     }
 
     fn poll_status(&mut self) {
+        self.poll_serve();
         if self.querying_status {
             return;
         }
@@ -1073,6 +1085,7 @@ impl Workbench {
                 },
                 Event::PreferencesSaved(state, result) => self.saved_preferences(state, result, cx),
                 Event::Connected(client) => {
+                    self.serve.disconnect();
                     self.updates.probe = self.updates.probe.wrapping_add(1);
                     self.updates.support = None;
                     self.updates.apply.support = None;
@@ -1144,6 +1157,12 @@ impl Workbench {
                 Event::Inspected(_, _) => continue,
                 #[cfg(windows)]
                 Event::DesktopUpdate(message) => self.desktop_update.receive(message),
+                Event::Serve(id, result) => self.receive_serve(id, result, cx),
+                Event::ServeFiles(id, files) => {
+                    if id == self.generation {
+                        self.serve.files = files;
+                    }
+                }
                 Event::Status(status) => {
                     self.querying_status = false;
                     if self
@@ -1215,7 +1234,7 @@ impl Workbench {
                             "Explorer could not show the place. {error}\nCheck the saved path and try again.\n\"{}\"",
                             path.display()
                         ));
-                        self.show_build_error(cx);
+                        self.show_activity_tail(cx);
                     }
                 }
                 Event::Complete(id, result) => {

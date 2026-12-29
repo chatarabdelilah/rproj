@@ -168,11 +168,11 @@ impl Workbench {
         if matches!(run.status, RunStatus::Failed(_)) {
             self.activity
                 .append("Check the output and project files before retrying Build.");
-            self.show_build_error(cx);
+            self.show_activity_tail(cx);
         }
     }
 
-    pub(super) fn show_build_error(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_activity_tail(&mut self, cx: &mut Context<Self>) {
         self.operations.expanded = true;
         self.activity_scroll.scroll_to_item(
             self.activity.lines.len().saturating_sub(1),

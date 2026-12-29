@@ -1087,10 +1087,16 @@ fn build_activity_needs_a_confirmed_save_and_keeps_its_owner(cx: &mut TestAppCon
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let main = window.find("build-place");
-            let options = window.find("popup");
+            let options = window.within("place-build").find("popup");
             assert_eq!(options.label(), Some("Build options"));
             assert!(main.visible() && options.visible());
             assert_eq!(main.bounds().size.height, options.bounds().size.height);
+            let serve = window.find("serve-default");
+            let menu = window.within("rojo-serve").find("popup");
+            assert_eq!(menu.label(), Some("Serve another Rojo project file"));
+            assert!(serve.visible() && menu.visible());
+            assert!(options.bounds().right() <= serve.bounds().left());
+            assert!(menu.bounds().right() <= px(width));
             assert!(window.find("cancel-operation").visible());
         })
         .unwrap();

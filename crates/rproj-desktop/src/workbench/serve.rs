@@ -1,0 +1,327 @@
+//! Serve has a persistent owner independent of the selected project and Watch.
+use super::*;
+use rproj_core::serve::{Control, Identity, Mode, Report, Request, Session, State};
+use std::path::Path;
+
+#[cfg(test)]
+mod tests;
+mod view;
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub(super) files: Vec<PathBuf>,
+    session: Option<Session>,
+    checked: bool,
+    problem: Option<String>,
+    revision: u64,
+    sequence: u64,
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    id: u64,
+    control: Control,
+    revision: u64,
+}
+
+pub(super) fn projects(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    if let Ok(entries) = root.read_dir() {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.ends_with(".project.json"))
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+impl Panel {
+    pub(super) fn change_project(&mut self) {
+        self.files.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(super) fn disconnect(&mut self) {
+        self.pending = None;
+        self.checked = false;
+        self.session = None;
+        self.problem = None;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn owner(&self) -> Option<Identity> {
+        self.session.as_ref().map(Session::identity)
+    }
+
+    fn busy(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|p| p.control != Control::Status)
+    }
+
+    fn can_start(&self) -> bool {
+        self.checked
+            && !self.busy()
+            && self.session.as_ref().is_none_or(|s| {
+                matches!(s.state, State::Stopped | State::Failed)
+                    || (s.mode == Mode::Background && s.state == State::Serving)
+            })
+    }
+
+    fn begin(&mut self, control: Control) -> Option<u64> {
+        if self.busy() || (control == Control::Status && self.pending.is_some()) {
+            return None;
+        }
+        let allowed = match &control {
+            Control::Status => true,
+            Control::Start { previous, .. } => {
+                self.can_start()
+                    && *previous == self.owner()
+                    && self
+                        .session
+                        .as_ref()
+                        .is_none_or(|s| s.state != State::Serving)
+            }
+            Control::Stop { owner, .. } | Control::Logs(owner) => {
+                self.checked
+                    && self.session.as_ref().is_some_and(|s| {
+                        s.mode == Mode::Background
+                            && s.identity() == *owner
+                            && (s.state == State::Serving
+                                || (s.state == State::Unresponsive
+                                    && matches!(
+                                        control,
+                                        Control::Stop {
+                                            switch_to: None,
+                                            ..
+                                        }
+                                    ))
+                                || (s.state == State::Failed
+                                    && matches!(control, Control::Logs(_))))
+                    })
+            }
+        };
+        if !allowed {
+            return None;
+        }
+        // An action supersedes a poll, never another action.
+        self.sequence = self.sequence.wrapping_add(1);
+        self.pending = Some(Pending {
+            id: self.sequence,
+            control,
+            revision: self.revision,
+        });
+        Some(self.sequence)
+    }
+}
+
+impl Pending {
+    fn accepts(&self, report: &Report) -> bool {
+        match (&self.control, report) {
+            (Control::Status, Report::Status(_)) => true,
+            (Control::Logs(expected), Report::Logs { owner, .. }) => expected == owner,
+            (
+                Control::Stop {
+                    owner: expected, ..
+                },
+                Report::Status(Some(s)),
+            ) => {
+                s.identity() == *expected && s.mode == Mode::Background && s.state == State::Stopped
+            }
+            (Control::Start { request, previous }, Report::Status(Some(s))) => {
+                s.mode == Mode::Background
+                    && s.project == request.project
+                    && s.requested_port == request.port
+                    && previous.as_ref().is_none_or(|old| old.id != s.id)
+                    && matches!(s.state, State::Serving | State::Stopped | State::Failed)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Workbench {
+    pub(super) fn poll_serve(&mut self) {
+        if cfg!(windows) {
+            self.send_serve(Control::Status);
+        }
+    }
+
+    fn send_serve(&mut self, control: Control) {
+        if self.teardown_uncertain()
+            && matches!(
+                control,
+                Control::Start { .. }
+                    | Control::Stop {
+                        switch_to: Some(_),
+                        ..
+                    }
+            )
+        {
+            self.operations.expanded = true;
+            self.activity.append_untagged("Cannot start Serve. Check Activity and confirm earlier processes have stopped before reopening Desktop.");
+            return;
+        }
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let Some(id) = self.serve.begin(control.clone()) else {
+            return;
+        };
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            let result = client.serve(&control).map_err(|error| format!("{error:#}"));
+            let _ = sender.send(Event::Serve(id, result));
+        });
+    }
+
+    fn serve_activity(
+        &mut self,
+        project: Option<&Path>,
+        text: &str,
+        failure: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = project
+            .map(|p| {
+                format!(
+                    "{} · Serve",
+                    overview::display_path(p.parent().unwrap_or(p))
+                )
+            })
+            .unwrap_or_else(|| "Serve".into());
+        let summary = if failure {
+            "Serve needs attention. Check Activity.".to_owned()
+        } else {
+            self.serve
+                .session
+                .as_ref()
+                .and_then(|s| {
+                    s.address.map(|address| {
+                        let state = if s.state == State::Serving {
+                            "Serving"
+                        } else {
+                            "Serve stopped"
+                        };
+                        format!("{state} · {address}")
+                    })
+                })
+                .unwrap_or_else(|| "Serve stopped".into())
+        };
+        self.read_activity(origin, summary, text, failure);
+        if failure {
+            self.show_activity_tail(cx);
+        } else if self.operations.expanded && self.filter.read(cx).value().is_empty() {
+            self.activity_scroll.scroll_to_item(
+                self.activity.lines.len().saturating_sub(1),
+                ScrollStrategy::Bottom,
+            );
+        }
+    }
+
+    pub(super) fn receive_serve(
+        &mut self,
+        id: u64,
+        result: Result<Report, String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self.serve.pending.take_if(|p| p.id == id) else {
+            return;
+        };
+        let report = match result {
+            Ok(report) if pending.accepts(&report) => report,
+            other => {
+                let message = other
+                    .err()
+                    .unwrap_or_else(|| "The worker returned a different Serve session.".into());
+                let message = format!("{message}\nCheck \"rproj serve status\" before retrying.");
+                let project = match &pending.control {
+                    Control::Status => None,
+                    Control::Logs(owner) | Control::Stop { owner, .. } => {
+                        Some(owner.project.as_path())
+                    }
+                    Control::Start { request, .. } => Some(request.project.as_path()),
+                };
+                if self.serve.problem.as_ref() != Some(&message) || project.is_some() {
+                    self.serve_activity(project, &message, true, cx);
+                }
+                self.serve.checked = false;
+                self.serve.problem = Some(message);
+                if pending.control != Control::Status {
+                    self.poll_serve();
+                }
+                return;
+            }
+        };
+        let session = match report {
+            Report::Logs { owner, text } => {
+                self.show_serve_logs(owner, text, cx);
+                return;
+            }
+            Report::Status(session) => session,
+        };
+        self.serve.problem = None;
+        self.serve.checked = true;
+        if self.serve.session != session {
+            self.serve.session = session.clone();
+            if let Some(s) = &session {
+                let state = match s.state {
+                    State::Serving => Some("Serving"),
+                    State::Stopped => Some("Serve stopped"),
+                    State::Failed => Some("Serve failed"),
+                    State::Unresponsive => Some("Serve is unresponsive"),
+                    _ => None,
+                };
+                if let Some(state) = state {
+                    let endpoint = s.address.map(|a| format!(" on {a}")).unwrap_or_default();
+                    let mut text = format!(
+                        "{state} \"{}\"{endpoint} ({:?}).",
+                        overview::display_path(&s.project),
+                        s.mode
+                    );
+                    if !s.message.is_empty() {
+                        text.push('\n');
+                        text.push_str(&s.message);
+                    }
+                    if s.state == State::Failed && s.mode == Mode::Background {
+                        text.push_str("\nView logs, correct the problem and select Retry.");
+                    }
+                    self.serve_activity(
+                        Some(&s.project),
+                        &text,
+                        matches!(s.state, State::Failed | State::Unresponsive),
+                        cx,
+                    );
+                }
+            }
+        }
+        if let Control::Stop {
+            switch_to: Some(request),
+            ..
+        } = pending.control
+        {
+            // Only a matching Stop report can carry a continuation. Leaving the
+            // selected project while Stop was pending cancels the second step.
+            if pending.revision == self.serve.revision && self.section == Section::Overview {
+                self.send_serve(Control::Start {
+                    request,
+                    previous: self.serve.owner(),
+                });
+            } else {
+                self.serve_activity(
+                    Some(&request.project),
+                    "The project changed. Start Serve again to finish switching.",
+                    true,
+                    cx,
+                );
+            }
+        }
+    }
+}
