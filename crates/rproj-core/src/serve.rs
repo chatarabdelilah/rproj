@@ -86,7 +86,16 @@ pub enum Control {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Report {
     Status(Option<Session>),
-    Logs { owner: Identity, text: String },
+    Logs {
+        owner: Identity,
+        text: String,
+    },
+    SwitchBusy {
+        owner: Identity,
+        request: Request,
+        port: u16,
+        suggested: NonZeroU16,
+    },
 }
 
 impl Request {

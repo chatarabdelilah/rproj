@@ -5,6 +5,51 @@ use super::{
 use gpui_kit::AppContext;
 use gpui_kit::test::TestWindowExt;
 
+#[test]
+fn active_file_matches_the_equivalent_verbatim_path() {
+    let path = PathBuf::from(r"C:\Game\default.project.json");
+    let verbatim = PathBuf::from(r"\\?\C:\game\default.project.json");
+    assert!(super::view::same_project(&path, &verbatim));
+    assert!(!super::view::same_project(
+        &path,
+        &path.with_file_name("other.project.json")
+    ));
+}
+
+#[gpui_kit::test]
+fn port_recovery_expires_on_project_or_owner_change_and_lost_verification(cx: &mut TestAppContext) {
+    let (_project, _, view) = super::super::ui_tests::fixture(cx);
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            this.section = Section::Overview;
+            let failed = session("first", State::Failed);
+            let recovery = super::Recovery {
+                owner: failed.identity(),
+                switch_to: None,
+                revision: this.serve.revision,
+            };
+            this.serve.session = Some(failed.clone());
+            this.serve.checked = true;
+            assert!(recovery.current(&this.serve));
+            this.serve.checked = false;
+            assert!(!this.retry_serve(&recovery, None, cx));
+            assert!(this.operations.expanded);
+            assert!(
+                this.activity
+                    .displayed()
+                    .any(|line| line.contains("recovery expired"))
+            );
+            this.serve.checked = true;
+            this.serve.session = Some(session("second", State::Failed));
+            assert!(!this.retry_serve(&recovery, None, cx));
+            this.serve.session = Some(failed);
+            this.serve.change_project();
+            assert!(!this.retry_serve(&recovery, None, cx));
+            assert!(this.serve.pending.is_none());
+        })
+    });
+}
+
 fn session(id: &str, state: State) -> Session {
     Session {
         id: id.into(),

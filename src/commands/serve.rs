@@ -58,14 +58,33 @@ pub(crate) fn worker(control: Control) -> Result<Report> {
                 // repeats inspection under its gate and checks the freed port.
                 let target = inspect(&request)
                     .context("Cannot switch Serve. Check the selected file and retry.")?;
-                ensure!(
-                    runtime
-                        .block_on(session::current(root, false))?
-                        .is_some_and(|s| s.identity() == owner
+                let current = runtime
+                    .block_on(session::current(root, false))?
+                    .filter(|s| {
+                        s.identity() == owner
                             && s.mode == Mode::Background
-                            && s.state == State::Serving),
-                    "Cannot verify the original server. Check Serve status before switching."
-                );
+                            && s.state == State::Serving
+                    })
+                    .context(
+                        "Cannot verify the original server. Check Serve status before switching.",
+                    )?;
+                let address = target.status.address;
+                if current.address != Some(address)
+                    && let Err(error) = available(address, Some(&request.project), true)
+                {
+                    if let Some(suggested) = error
+                        .downcast_ref::<Busy>()
+                        .and_then(|busy| std::num::NonZeroU16::new(busy.next))
+                    {
+                        return Ok(Report::SwitchBusy {
+                            owner,
+                            request,
+                            port: address.port(),
+                            suggested,
+                        });
+                    }
+                    return Err(error);
+                }
                 Some(target)
             } else {
                 None

@@ -527,7 +527,53 @@ fn background() {
         &mut desktop(stop_owner(failed.identity())),
         "changed sessions",
     );
-    success(&mut desktop(stop_owner(replacement.identity())), "Stopped");
+    let independent = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let busy = independent.local_addr().unwrap();
+    let switch = |port| Control::Stop {
+        owner: replacement.identity(),
+        switch_to: Some(Request {
+            project: f.root.join(CUSTOM),
+            port,
+        }),
+    };
+    let Report::SwitchBusy {
+        owner,
+        request,
+        port,
+        suggested,
+    } = report(switch(std::num::NonZeroU16::new(busy.port())))
+    else {
+        panic!("Expected a conflict before Stop")
+    };
+    assert_eq!(owner, replacement.identity());
+    assert_eq!(request.project, f.root.join(CUSTOM));
+    assert_eq!(port, busy.port());
+    assert_ne!(suggested.get(), port);
+    assert_eq!(query(), replacement);
+    let Report::Status(Some(stopped)) = report(switch(None)) else {
+        panic!("Expected a confirmed Stop")
+    };
+    assert_eq!(stopped.identity(), replacement.identity());
+    assert_eq!(stopped.state, State::Stopped);
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    let Report::Status(Some(switched)) = report(Control::Start {
+        request: Request {
+            project: f.root.join(CUSTOM),
+            port: None,
+        },
+        previous: Some(stopped.identity()),
+    }) else {
+        panic!("Expected a replacement server")
+    };
+    assert_ne!(switched.id, stopped.id);
+    assert_eq!(switched.project, f.root.join(CUSTOM));
+    assert_eq!(switched.state, State::Serving);
+    assert_eq!(switched.address.unwrap().port(), selected);
+    assert_eq!(query(), switched);
+    assert!(TcpStream::connect(("127.0.0.1", selected)).is_ok());
+    success(&mut desktop(stop_owner(switched.identity())), "Stopped");
+    assert!(TcpStream::connect(busy).is_ok());
+    drop(independent);
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
     success(&mut command(&start), "Serving");
     fs::write(f.root.join("exit-listener"), "").unwrap();

@@ -24,6 +24,34 @@ struct Pending {
     revision: u64,
 }
 
+#[derive(Clone)]
+struct Recovery {
+    owner: Identity,
+    switch_to: Option<Request>,
+    revision: u64,
+}
+
+impl Recovery {
+    fn project(&self) -> &Path {
+        self.switch_to
+            .as_ref()
+            .map_or(&self.owner.project, |r| &r.project)
+    }
+
+    fn current(&self, panel: &Panel) -> bool {
+        let state = if self.switch_to.is_some() {
+            State::Serving
+        } else {
+            State::Failed
+        };
+        panel.checked
+            && panel.revision == self.revision
+            && panel.session.as_ref().is_some_and(|s| {
+                s.identity() == self.owner && s.state == state && s.mode == Mode::Background
+            })
+    }
+}
+
 pub(super) fn projects(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if let Ok(entries) = root.read_dir() {
@@ -129,6 +157,13 @@ impl Pending {
             (Control::Logs(expected), Report::Logs { owner, .. }) => expected == owner,
             (
                 Control::Stop {
+                    owner: expected,
+                    switch_to: Some(target),
+                },
+                Report::SwitchBusy { owner, request, .. },
+            ) => owner == expected && request == target,
+            (
+                Control::Stop {
                     owner: expected, ..
                 },
                 Report::Status(Some(s)),
@@ -154,7 +189,7 @@ impl Workbench {
         }
     }
 
-    fn send_serve(&mut self, control: Control) {
+    fn send_serve(&mut self, control: Control) -> bool {
         if self.teardown_uncertain()
             && matches!(
                 control,
@@ -167,19 +202,20 @@ impl Workbench {
         {
             self.operations.expanded = true;
             self.activity.append_untagged("Cannot start Serve. Check Activity and confirm earlier processes have stopped before reopening Desktop.");
-            return;
+            return false;
         }
         let Some(client) = self.client.clone() else {
-            return;
+            return false;
         };
         let Some(id) = self.serve.begin(control.clone()) else {
-            return;
+            return false;
         };
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             let result = client.serve(&control).map_err(|error| format!("{error:#}"));
             let _ = sender.send(Event::Serve(id, result));
         });
+        true
     }
 
     fn serve_activity(
@@ -261,6 +297,35 @@ impl Workbench {
             }
         };
         let session = match report {
+            Report::SwitchBusy {
+                owner,
+                request,
+                port,
+                suggested,
+            } => {
+                let message = format!(
+                    "Port {port} is busy for \"{}\". Serve did not stop the current server. Retry or use another port.",
+                    overview::display_path(&request.project)
+                );
+                self.serve_activity(Some(&request.project), &message, true, cx);
+                let recovery = Recovery {
+                    owner,
+                    switch_to: Some(request),
+                    revision: pending.revision,
+                };
+                let view = cx.entity().downgrade();
+                let handle = self.window;
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            if recovery.current(&this.serve) && this.section == Section::Overview {
+                                this.choose_port(recovery, suggested, Some(port), window, cx);
+                            }
+                        });
+                    });
+                });
+                return;
+            }
             Report::Logs { owner, text } => {
                 self.show_serve_logs(owner, text, cx);
                 return;

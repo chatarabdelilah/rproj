@@ -9,6 +9,10 @@ use gpui_kit::prelude::FluentBuilder;
 use rproj_core::build::PROJECT_FILE;
 use std::num::NonZeroU16;
 
+pub(super) fn same_project(a: &Path, b: &Path) -> bool {
+    overview::display_path(a).eq_ignore_ascii_case(&overview::display_path(b))
+}
+
 impl Workbench {
     pub(in super::super) fn serve_button(
         &self,
@@ -36,7 +40,12 @@ impl Workbench {
                 Button::new("serve-default")
                     .flex_1()
                     .h(height)
-                    .disabled(active.is_some() && active == default)
+                    .disabled(
+                        active
+                            .as_ref()
+                            .zip(default.as_ref())
+                            .is_some_and(|(a, b)| same_project(a, b)),
+                    )
                     .accessibility_label("Serve")
                     .when(!compact, |b| {
                         b.child(Icon::new(gpui_kit::assets::IconName::Server).small())
@@ -62,7 +71,7 @@ impl Workbench {
                         .into_owned();
                     menu = menu.item(
                         PopupMenuItem::new(name)
-                            .disabled(active.as_ref() == Some(file))
+                            .disabled(active.as_ref().is_some_and(|a| same_project(a, file)))
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |this, cx| {
                                     this.choose_serve(
@@ -157,9 +166,7 @@ impl Workbench {
             .as_ref()
             .filter(|s| s.state == State::Serving)
         {
-            if overview::display_path(&active.project)
-                .eq_ignore_ascii_case(&overview::display_path(&request.project))
-            {
+            if same_project(&active.project, &request.project) {
                 return;
             }
             let from = active.identity();
@@ -308,18 +315,22 @@ impl Workbench {
             area = area.child("Foreground Serve. Press Ctrl+C in the original terminal to stop.");
         } else if matches!(s.state, State::Failed | State::Serving) {
             if s.state == State::Failed {
-                let retry = owner.clone();
+                let retry = Recovery {
+                    owner: owner.clone(),
+                    switch_to: None,
+                    revision: self.serve.revision,
+                };
+                let current = retry.clone();
                 let port = s.requested_port;
                 buttons = buttons.child(
                     Button::new("serve-retry")
                         .label("Retry")
                         .disabled(disabled || self.teardown_uncertain())
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.retry_serve(&retry, port, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.retry_serve(&retry, port, cx);
+                        })),
                 );
                 if let Some(next) = s.suggested_port {
-                    let current = owner.clone();
                     area =
                         area.child("This port is busy. Retry or choose a port for this session.");
                     buttons = buttons.child(
@@ -327,7 +338,7 @@ impl Workbench {
                             .label("Use another port")
                             .disabled(disabled || self.teardown_uncertain())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.choose_port(current.clone(), next, window, cx)
+                                this.choose_port(current.clone(), next, None, window, cx)
                             })),
                     );
                 } else {
@@ -347,25 +358,50 @@ impl Workbench {
         Some(area.child(buttons).into_any_element())
     }
 
-    fn retry_serve(&mut self, owner: &Identity, port: Option<NonZeroU16>, cx: &mut Context<Self>) {
-        if self.serve.session.as_ref().is_some_and(|s| {
-            s.identity() == *owner && s.state == State::Failed && s.mode == Mode::Background
-        }) {
-            self.send_serve(Control::Start {
+    pub(super) fn retry_serve(
+        &mut self,
+        recovery: &Recovery,
+        port: Option<NonZeroU16>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let owner = &recovery.owner;
+        let control = if let Some(target) = &recovery.switch_to {
+            Control::Stop {
+                owner: owner.clone(),
+                switch_to: Some(Request {
+                    project: target.project.clone(),
+                    port,
+                }),
+            }
+        } else {
+            Control::Start {
                 request: Request {
                     project: owner.project.clone(),
                     port,
                 },
                 previous: Some(owner.clone()),
-            });
+            }
+        };
+        let queued = recovery.current(&self.serve)
+            && (recovery.switch_to.is_none() || self.section == Section::Overview)
+            && self.send_serve(control);
+        if !queued {
+            self.serve_activity(
+                Some(recovery.project()),
+                "Serve recovery expired. Cancel and check the current server before retrying.",
+                true,
+                cx,
+            );
         }
         cx.notify();
+        queued
     }
 
-    fn choose_port(
+    pub(super) fn choose_port(
         &self,
-        owner: Identity,
+        recovery: Recovery,
         suggested: NonZeroU16,
+        busy: Option<u16>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -376,20 +412,35 @@ impl Workbench {
         });
         let view = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |dialog, _, cx| {
-            let owner = owner.clone();
+            let recovery = recovery.clone();
             let input = input.clone();
             let view = view.clone();
+            if !view.upgrade().is_some_and(|v| recovery.current(&v.read(cx).serve)) {
+                return dialog.title("Serve recovery expired")
+                    .child("Close this dialog and check the current server before retrying.");
+            }
             let valid = input.read(cx).value().trim().parse::<NonZeroU16>().is_ok();
+            let action = if busy.is_some() { "Stop and switch" } else { "Serve" };
             dialog.confirm().title("Use another port")
-                .child(overview::path_label("serve-port-file", &owner.project, true, cx))
+                .child(overview::path_label("serve-port-file", recovery.project(), true, cx))
+                .when_some(busy, |dialog, port| {
+                    let retry = recovery.clone();
+                    let owner = view.clone();
+                    dialog.child(format!("Port {port} is busy. The current server was left running. Retry the switch on that port or choose another."))
+                        .child(Button::new("retry-switch").label("Retry").on_click(move |_, window, cx| {
+                            let original = retry.switch_to.as_ref().and_then(|request| request.port);
+                            if owner.update(cx, |this, cx| this.retry_serve(&retry, original, cx)).unwrap_or(false) {
+                                window.close_dialog(cx);
+                            }
+                        }))
+                })
                 .child(format!("Use the suggested port {suggested} or enter a port from 1 through 65535. This applies only to this session."))
                 .child(Input::new(&input).id("serve-port-input").aria_label("Port for this session"))
                 .when(!valid, |dialog| dialog.child("Enter a port from 1 through 65535."))
-                .button_props(DialogButtonProps::default().ok_text("Serve").cancel_text("Cancel").show_cancel(true))
+                .button_props(DialogButtonProps::default().ok_text(action).cancel_text("Cancel").show_cancel(true))
                 .on_ok(move |_, _, cx| {
                     let Ok(port) = input.read(cx).value().trim().parse() else { return false };
-                    let _ = view.update(cx, |this, cx| this.retry_serve(&owner, Some(port), cx));
-                    true
+                    view.update(cx, |this, cx| this.retry_serve(&recovery, Some(port), cx)).unwrap_or(false)
                 })
         });
     }
