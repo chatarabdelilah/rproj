@@ -276,6 +276,7 @@ impl Workbench {
                     .on_click(cx.listener(|this, _, window, cx| this.show_creation(window, cx))))
                 .child(Button::new("open-project").flex_1().h(height).icon(IconName::FolderOpen)
                     .label("Open Project").on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))))
+            .children(self.serve_details(compact, cx))
             .when_some(self.creation.error.clone(), |v, error| v.child(error))
             .children(self.resume_source(cx))
             .when(unavailable && !self.creation.loading, |v| v.child(div().h_flex().gap_2()
@@ -397,7 +398,10 @@ impl Workbench {
         let page = page("overview-page", compact);
         let Some(snapshot) = &self.snapshot else {
             return page
-                .child(body.child(self.project_placeholder(cx)))
+                .child(
+                    body.children(self.serve_details(compact, cx))
+                        .child(self.project_placeholder(cx)),
+                )
                 .into_any_element();
         };
         let height = action_height(compact);
@@ -422,7 +426,7 @@ impl Workbench {
                 Button::new(id)
                     .flex_1()
                     .h(height)
-                    .icon(icon)
+                    .when(!compact, |button| button.icon(icon))
                     .label(label)
                     .when(op == Operation::Check, |b| b.primary())
                     .disabled(self.actions_busy() || !availability.available)
@@ -443,21 +447,24 @@ impl Workbench {
                 }
             }
         }
+        let actions = actions
+            .child(self.watch_button(height, compact, cx))
+            .child(self.build_button(height, compact, cx))
+            .when(cfg!(windows), |row| {
+                row.child(self.serve_button(height, compact, cx))
+            });
         let controls = div()
             .v_flex()
             .gap_2()
-            .child(
-                actions
-                    .child(self.watch_button(height, cx))
-                    .child(self.build_button(height, compact, cx)),
-            )
+            .child(actions)
+            .children(self.serve_details(compact, cx))
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(self.build_blocker().unwrap_or(
-                        "Run only trusted projects. Watch stays active after Desktop closes.",
-                    )),
+                    "Run trusted projects only. Watch and Serve keep running after Desktop closes.",
+                )),
             )
             .children(reasons.into_iter().map(|(reason, names)| {
                 div()

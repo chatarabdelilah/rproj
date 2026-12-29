@@ -68,9 +68,11 @@ impl Gate {
         Ok(gate)
     }
 
-    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<Active> {
+    // Keep outputs.lock until publication at launch. A switch only checks for
+    // existing conflicts and drops the lock before contacting the old server.
+    pub(super) fn check(&self, mounts: &[PathBuf]) -> Result<File> {
         let dir = storage()?;
-        let _gate = outputs(&dir, None)?;
+        let gate = outputs(&dir, None)?;
         for file in reservations(&dir, "preparing")? {
             let (root, configuring): (PathBuf, bool) = serde_json::from_reader(file)?;
             anyhow::ensure!(
@@ -85,6 +87,12 @@ impl Gate {
                 "Wait for Build to finish writing inside this project's synced paths."
             );
         }
+        Ok(gate)
+    }
+
+    pub(super) fn publish(self, project: &Path, mounts: &[PathBuf]) -> Result<Active> {
+        let dir = storage()?;
+        let _gate = self.check(mounts)?;
         let file = reserve(&self.live)?;
         serde_json::to_writer(&file, &(project, mounts))?;
         // Keep the original reservation immutable. Under mapping.lock,

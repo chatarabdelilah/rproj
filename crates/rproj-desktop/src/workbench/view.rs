@@ -622,7 +622,12 @@ impl Workbench {
             .is_some_and(|status| !matches!(status.state, WatchState::Stopped | WatchState::Failed))
     }
 
-    pub(super) fn watch_button(&self, height: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn watch_button(
+        &self,
+        height: Pixels,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let active = self.active_watch();
         let same_project = self
             .watch
@@ -650,8 +655,9 @@ impl Workbench {
             "Watch"
         };
         div().track_focus(&self.watch_focus).flex_1().min_w_0()
+            .when(compact && active, |v| v.min_w(px(130.)))
             .child(Button::new("watch-start").w_full().h(height).label(label)
-                .icon(gpui_kit::assets::IconName::Radio)
+                .when(!compact, |b| b.icon(gpui_kit::assets::IconName::Radio))
                 .tooltip("Watch prepares dependencies and maintains the sourcemap. Closing this window keeps Watch running.")
                 .disabled(self.actions_busy() || !available || (active && (same_project || !switchable)))
                 .when(watching, |b| b.text_color(cx.theme().success).bg(cx.theme().success.opacity(0.12)))
@@ -728,7 +734,7 @@ impl Workbench {
                     div()
                         .w(px(150.))
                         .h_flex()
-                        .child(self.watch_button(px(32.), cx)),
+                        .child(self.watch_button(px(32.), false, cx)),
                 )
             })
             .when(active, |row| {

@@ -37,6 +37,14 @@ pub(super) fn begin(root: &Path, session: &Session) -> Result<()> {
 }
 
 pub(super) fn show(root: &Path) -> Result<()> {
+    println!("{}", recent(root, None)?);
+    Ok(())
+}
+
+pub(super) fn recent(
+    root: &Path,
+    expected: Option<&rproj_core::serve::Identity>,
+) -> Result<String> {
     let log = session::read::<Log>(root, LOG)?;
     if let Some(id) = session::read::<String>(root, LATEST)? {
         ensure!(
@@ -44,19 +52,27 @@ pub(super) fn show(root: &Path) -> Result<()> {
             "Recent output is unavailable for the last background session. Check local storage before retrying."
         );
     }
-    if let Some(log) = log {
-        println!(
-            "Recent background output for \"{}\".",
-            log.session.project.display()
+    if let Some(owner) = expected {
+        ensure!(
+            log.as_ref().is_some_and(
+                |log| log.session.mode == Mode::Background && log.session.identity() == *owner
+            ) && session::last_owner(root)?.as_ref() == Some(owner),
+            "Serve changed sessions. Reopen logs for the current session."
         );
-        println!("{}", log.text);
-        if !log.session.message.is_empty() {
-            println!("{}", log.session.message);
-        }
-    } else {
-        println!("No background Serve output is available.");
     }
-    Ok(())
+    let Some(log) = log else {
+        return Ok("No background Serve output is available.".into());
+    };
+    let mut text = format!(
+        "Recent background output for \"{}\".\n{}",
+        log.session.project.display(),
+        log.text
+    );
+    if !log.session.message.is_empty() {
+        text.push('\n');
+        text.push_str(&log.session.message);
+    }
+    Ok(text)
 }
 
 #[derive(Default)]

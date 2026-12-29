@@ -143,6 +143,20 @@ fn foreground() {
             if args == ["check"] {
                 return crate::workbench::run_check(&std::env::current_dir()?);
             }
+            if args.first().is_some_and(|verb| verb == "serve-v1") {
+                let _reservation = if let Some(output) = std::env::var_os("RPROJ_TEST_SERVE_BUILD")
+                {
+                    Some(build_guard(
+                        &paths::resolved(Path::new(&output))?,
+                        &rproj_core::build::Control::default(),
+                    )?)
+                } else {
+                    None
+                };
+                let report = super::worker(serde_json::from_str(&args[1])?)?;
+                println!("\n{}", serde_json::to_string(&report)?);
+                return Ok(());
+            }
             let cli = crate::Cli::parse_from(["rproj".to_owned()].into_iter().chain(args));
             crate::dispatch(cli)
         });
@@ -319,16 +333,26 @@ fn background() {
     drop(outputs);
     // Simulate an uninterruptible filesystem read. Stop must report the
     // unconfirmed cleanup and let this worker exit before a manual retry.
-    let blocked = command(&start)
-        .env("RPROJ_TEST_STALLED_READ", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let blocked = command(&[
+        "serve",
+        "start",
+        "--project",
+        CUSTOM,
+        "--port",
+        &selected.to_string(),
+    ])
+    .env("RPROJ_TEST_STALLED_READ", "1")
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let reply = command(&status).output().unwrap();
         if String::from_utf8_lossy(&reply.stdout).contains("Starting Serve") {
+            assert!(
+                String::from_utf8_lossy(&reply.stdout).contains(&format!("127.0.0.1:{selected}"))
+            );
             break;
         }
         assert!(Instant::now() < deadline, "{reply:?}");
@@ -374,6 +398,58 @@ fn background() {
     success(&mut command(&status), "Background");
     let recent = success(&mut command(&logs), "Fixture listener");
     assert!(recent.contains(CUSTOM) && !recent.contains("Fixture startup failure"));
+    let desktop =
+        |control: Control| command(&["serve-v1", &serde_json::to_string(&control).unwrap()]);
+    let report = |control| {
+        let output = desktop(control).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // The subprocess is a test binary with its own stdout banner.
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| serde_json::from_str::<Report>(line).ok())
+            .unwrap()
+    };
+    let query = || {
+        let Report::Status(Some(s)) = report(Control::Status) else {
+            panic!("Missing session")
+        };
+        s
+    };
+    let live = query();
+    assert_eq!(live.state, State::Serving);
+    let owner = live.identity();
+    let mut stale = owner.clone();
+    stale.id.push('x');
+    let stop_owner = |owner| Control::Stop {
+        owner,
+        switch_to: None,
+    };
+    failure(&mut desktop(stop_owner(stale.clone())), "changed sessions");
+    failure(&mut desktop(Control::Logs(stale)), "changed sessions");
+    let mut other_project = owner.clone();
+    other_project.project = f.root.join(PROJECT_FILE);
+    failure(&mut desktop(stop_owner(other_project)), "changed sessions");
+    failure(
+        &mut desktop(Control::Stop {
+            owner: owner.clone(),
+            switch_to: Some(Request {
+                project: f.root.join("missing.project.json"),
+                port: None,
+            }),
+        }),
+        "Cannot switch Serve",
+    );
+    let Report::Logs {
+        owner: logged,
+        text,
+    } = report(Control::Logs(owner.clone()))
+    else {
+        panic!("Missing logs")
+    };
+    assert_eq!(logged, owner);
+    assert!(recent.trim_end().ends_with(text.trim_end()));
+    assert_eq!(query(), live);
     fs::copy(shim.join("rojo.exe"), shim.join("lute.exe")).unwrap();
     fs::create_dir(f.root.join(".lute")).unwrap();
     fs::write(f.root.join(".lute/check.luau"), "").unwrap();
@@ -390,6 +466,7 @@ fn background() {
     graph.package_workflow = crate::config::PackageWorkflow::Wally;
     crate::config::project_file::save_to(&graph, &f.root).unwrap();
     failure(&mut command(&["watch"]), "rproj serve stop");
+    failure(&mut command(&["watch", "start"]), "rproj serve stop");
     failure(&mut command(&["test", "--", "tests"]), "rproj serve stop");
     assert!(!f.root.join("wally.lock").exists());
     fs::remove_file(manifest).unwrap();
@@ -440,6 +517,9 @@ fn background() {
     fs::write(&record, original).unwrap();
     failure(&mut command(&stop), "Restart Serve manually");
     success(&mut command(&status), "Serve failed");
+    let abandoned = query();
+    assert_eq!(abandoned.state, State::Failed);
+    assert_eq!(abandoned.port().unwrap().get(), selected);
     failure(&mut command(&start), &retry_prefix(&f));
     let other = Fixture::new();
     success(command(&logs).current_dir(&other.root), &retry_prefix(&f));
@@ -451,6 +531,108 @@ fn background() {
     );
     assert!(TcpStream::connect(replacement.local_addr().unwrap()).is_ok());
     drop(replacement);
+    let failed = query();
+    assert_eq!(failed.port().unwrap().get(), selected);
+    assert!(failed.suggested_port.is_some());
+    failure(
+        &mut desktop(Control::Start {
+            request: Request {
+                project: f.root.join("missing.project.json"),
+                port: None,
+            },
+            previous: Some(failed.identity()),
+        }),
+        "Choose a saved Rojo project file",
+    );
+    assert_eq!(query(), failed);
+    success(&mut command(&logs), &format!("Port {selected} is busy"));
+    let retry = |previous| Control::Start {
+        request: Request {
+            project: failed.project.clone(),
+            port: failed.port(),
+        },
+        previous: Some(previous),
+    };
+    failure(&mut desktop(retry(owner)), "changed sessions");
+    success(&mut desktop(retry(failed.identity())), "Serving");
+    let replacement = query();
+    assert_ne!(replacement.identity(), failed.identity());
+    assert_eq!(replacement.address.unwrap().port(), selected);
+    let explicit = session::read::<session::Record>(&storage, "session.json")
+        .unwrap()
+        .unwrap();
+    runtime()
+        .unwrap()
+        .block_on(explicit.previous_client_status())
+        .unwrap();
+    failure(
+        &mut desktop(stop_owner(failed.identity())),
+        "changed sessions",
+    );
+    let independent = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let busy = independent.local_addr().unwrap();
+    let switch = |port| Control::Stop {
+        owner: replacement.identity(),
+        switch_to: Some(Request {
+            project: f.root.join(CUSTOM),
+            port,
+        }),
+    };
+    failure(
+        desktop(switch(None)).env("RPROJ_TEST_SERVE_BUILD", f.root.join("lobby/Game.rbxl")),
+        "Wait for Build",
+    );
+    assert_eq!(query(), replacement);
+    failure(
+        &mut desktop(Control::Stop {
+            owner: replacement.identity(),
+            switch_to: Some(Request {
+                project: replacement.project.clone(),
+                port: None,
+            }),
+        }),
+        "already serving",
+    );
+    assert_eq!(query(), replacement);
+    let Report::SwitchBusy {
+        owner,
+        request,
+        port,
+        suggested,
+    } = report(switch(std::num::NonZeroU16::new(busy.port())))
+    else {
+        panic!("Expected a conflict before Stop")
+    };
+    assert_eq!(owner, replacement.identity());
+    assert_eq!(request.project, f.root.join(CUSTOM));
+    assert_eq!(port, busy.port());
+    assert_ne!(suggested.get(), port);
+    assert_eq!(query(), replacement);
+    let Report::Status(Some(stopped)) = report(switch(None)) else {
+        panic!("Expected a confirmed Stop")
+    };
+    assert_eq!(stopped.identity(), replacement.identity());
+    assert_eq!(stopped.state, State::Stopped);
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
+    let Report::Status(Some(switched)) = report(Control::Start {
+        request: Request {
+            project: f.root.join(CUSTOM),
+            port: None,
+        },
+        previous: Some(stopped.identity()),
+    }) else {
+        panic!("Expected a replacement server")
+    };
+    assert_ne!(switched.id, stopped.id);
+    assert_eq!(switched.project, f.root.join(CUSTOM));
+    assert_eq!(switched.state, State::Serving);
+    assert_eq!(switched.address.unwrap().port(), selected);
+    assert_eq!(query(), switched);
+    assert!(TcpStream::connect(("127.0.0.1", selected)).is_ok());
+    success(&mut desktop(stop_owner(switched.identity())), "Stopped");
+    assert!(TcpStream::connect(busy).is_ok());
+    drop(independent);
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
     success(&mut command(&start), "Serving");
     fs::write(f.root.join("exit-listener"), "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);

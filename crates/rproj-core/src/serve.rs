@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub project: PathBuf,
     pub port: Option<NonZeroU16>,
@@ -46,7 +46,59 @@ pub struct Session {
     pub state: State,
     pub project: PathBuf,
     pub address: Option<SocketAddrV4>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_port: Option<NonZeroU16>,
     pub message: String,
+}
+
+/// Desktop actions refer to the displayed owner, even across a project switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub id: String,
+    pub project: PathBuf,
+}
+
+impl Session {
+    /// Retry the displayed endpoint, including records from earlier clients.
+    pub fn port(&self) -> Option<NonZeroU16> {
+        self.address.and_then(|a| NonZeroU16::new(a.port()))
+    }
+
+    pub fn identity(&self) -> Identity {
+        Identity {
+            id: self.id.clone(),
+            project: self.project.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Control {
+    Status,
+    Start {
+        request: Request,
+        previous: Option<Identity>,
+    },
+    Stop {
+        owner: Identity,
+        switch_to: Option<Request>,
+    },
+    Logs(Identity),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Report {
+    Status(Option<Session>),
+    Logs {
+        owner: Identity,
+        text: String,
+    },
+    SwitchBusy {
+        owner: Identity,
+        request: Request,
+        port: u16,
+        suggested: NonZeroU16,
+    },
 }
 
 impl Request {
@@ -74,6 +126,15 @@ impl Request {
             overridden_address: settings.serve_address.filter(|s| s != "127.0.0.1"),
         })
     }
+}
+
+/// Use the filesystem's case and alias rules for saved project choices.
+/// May open both paths, so call this away from the UI thread.
+pub fn same_project(left: &Path, right: &Path) -> std::io::Result<bool> {
+    if left == right {
+        return Ok(true);
+    }
+    same_file::is_same_file(left, right)
 }
 
 /// Both paths must already have existing components and aliases resolved on Windows.
@@ -185,6 +246,37 @@ pub fn check_operation(mounts: &[PathBuf], operation: Operation<'_>) -> Result<(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn project_selection_uses_the_filesystems_case_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("MainΣ.project.json");
+        std::fs::File::create_new(&path).unwrap();
+        assert!(same_project(&path, &path.canonicalize().unwrap()).unwrap());
+        assert!(same_project(&path, &dir.path().join("missing.project.json")).is_err());
+        for name in ["mainΣ.project.json", "Mainσ.project.json"] {
+            let other = dir.path().join(name);
+            match std::fs::File::create_new(&other) {
+                Ok(_) => assert!(!same_project(&path, &other).unwrap()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    assert!(same_project(&path, &other).unwrap());
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+
+    #[test]
+    fn previous_failed_session_retries_its_displayed_port() {
+        let session: Session = serde_json::from_value(json!({
+            "id": "previous", "mode": "Background", "state": "Failed",
+            "project": "default.project.json", "address": "127.0.0.1:4002",
+            "message": "Rojo exited."
+        }))
+        .unwrap();
+        assert_eq!(session.port(), NonZeroU16::new(4002));
+        assert!(session.suggested_port.is_none());
+    }
 
     #[test]
     fn effective_endpoint_uses_only_the_session_override_or_saved_port() {

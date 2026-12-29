@@ -4,8 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
-use rproj_core::serve::{Mode, State};
+use anyhow::{Context, Result, ensure};
+use rproj_core::serve::{Identity, Mode, Session, State};
 use tokio::time::sleep;
 
 use crate::{
@@ -18,10 +18,35 @@ use super::{compatibility, session};
 const INTERNAL: &str = "--rproj-serve-internal";
 
 pub(super) async fn start(root: &Path, options: ServeOptions) -> Result<()> {
+    let active = launch(root, options, None).await?;
+    ensure!(
+        active.state == State::Serving,
+        "{}\nRun \"rproj serve logs\" for details.",
+        session::describe(&active)
+    );
+    println!("{}", session::describe(&active));
+    println!("Connect separately with the Rojo plugin in Roblox Studio.");
+    Ok(())
+}
+
+pub(super) async fn launch(
+    root: &Path,
+    options: ServeOptions,
+    displayed: Option<&Option<Identity>>,
+) -> Result<Session> {
     // Serialize the short handoff. Keep the long-lived owner lock exclusively
     // in the worker, even if the starter exits before receiving its reply.
     let _gate = session::starting(root)?;
-    drop(session::owner(root)?);
+    let previous = session::owner(root)?;
+    // A foreground launch may have released the start gate before publishing
+    // its first record. Validate the Desktop snapshot under both locks.
+    if let Some(expected) = displayed {
+        ensure!(
+            session::last_owner(root)?.as_ref() == expected.as_ref(),
+            "Serve changed sessions. Check the current project before retrying."
+        );
+    }
+    drop(previous);
     let id = random_token()?;
     let _handoff = compatibility::handoff(root, &id)?;
     let payload = serde_json::to_string(&(&id, options.project, options.port))?;
@@ -38,15 +63,10 @@ pub(super) async fn start(root: &Path, options: ServeOptions) -> Result<()> {
                         && live.id == id
                         && live.state == State::Serving
                     {
-                        println!("{}", session::describe(&live));
-                        println!("Connect separately with the Rojo plugin in Roblox Studio.");
-                        return Ok(());
+                        return Ok(live);
                     }
                 }
-                State::Failed | State::Stopped => bail!(
-                    "{}\nRun \"rproj serve logs\" for details.",
-                    session::describe(&session)
-                ),
+                State::Failed | State::Stopped => return Ok(session),
                 _ => {}
             }
         }
