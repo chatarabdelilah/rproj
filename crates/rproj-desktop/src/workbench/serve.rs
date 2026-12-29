@@ -231,11 +231,11 @@ impl Workbench {
 
     fn send_serve(&mut self, control: Control, cx: &mut Context<Self>) -> bool {
         if self.teardown_uncertain()
-            && let (Control::Start { request, .. }
+            && let Control::Start { request, .. }
             | Control::Stop {
                 switch_to: Some(request),
                 ..
-            }) = &control
+            } = &control
         {
             self.serve_activity(Some(&request.project), "Cannot start Serve. Confirm earlier processes have stopped before reopening Desktop.", true, cx);
             return false;
