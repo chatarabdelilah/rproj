@@ -204,10 +204,39 @@ impl Record {
     }
 
     #[cfg(test)]
-    pub(super) async fn previous_client_status(mut self) -> Result<()> {
-        // A client from before Desktop Serve only knows the original fields.
-        self.session.requested_port = None;
-        self.session.suggested_port = None;
+    pub(super) async fn previous_client_status(&self) -> Result<()> {
+        // Keep the original CLI wire layout independent of the current
+        // serializer, including field order and omitted optional fields.
+        #[derive(Serialize)]
+        struct PreviousSession<'a> {
+            id: &'a str,
+            mode: Mode,
+            state: State,
+            project: &'a Path,
+            address: Option<std::net::SocketAddrV4>,
+            message: &'a str,
+        }
+        #[derive(Serialize)]
+        struct PreviousRecord<'a> {
+            session: PreviousSession<'a>,
+            token: &'a str,
+        }
+        let s = &self.session;
+        let previous = PreviousRecord {
+            session: PreviousSession {
+                id: &s.id,
+                mode: s.mode,
+                state: s.state,
+                project: &s.project,
+                address: s.address,
+                message: &s.message,
+            },
+            token: &self.token,
+        };
+        ensure!(
+            self.fingerprint()? == blake3::hash(&serde_json::to_vec(&previous)?),
+            "The original CLI cannot verify the current record."
+        );
         timeout(Duration::from_secs(5), self.contact(false)).await?
     }
 
@@ -293,6 +322,12 @@ async fn checked(root: &Path, stop: bool, expected: Option<&Identity>) -> Result
         };
         if !matches!(record.session.state, State::Stopped | State::Failed) {
             record.session.state = State::Failed;
+            // An abrupt exit bypasses normal failure publication. Retry the
+            // endpoint shown to the user, including a temporary port.
+            record.session.requested_port = record
+                .session
+                .address
+                .and_then(|address| std::num::NonZeroU16::new(address.port()));
             record.session.message = "The owner exited. Restart Serve manually.".into();
         }
         return Ok(Some(record.session));

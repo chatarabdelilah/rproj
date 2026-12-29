@@ -507,6 +507,9 @@ fn background() {
     fs::write(&record, original).unwrap();
     failure(&mut command(&stop), "Restart Serve manually");
     success(&mut command(&status), "Serve failed");
+    let abandoned = query();
+    assert_eq!(abandoned.state, State::Failed);
+    assert_eq!(abandoned.requested_port.unwrap().get(), selected);
     failure(&mut command(&start), &retry_prefix(&f));
     let other = Fixture::new();
     success(command(&logs).current_dir(&other.root), &retry_prefix(&f));
