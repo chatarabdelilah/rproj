@@ -216,3 +216,32 @@ fn background_failure_expands_once_and_preserves_output_across_projects(cx: &mut
     })
     .unwrap();
 }
+
+#[gpui_kit::test]
+fn log_viewer_fits_twelve_rows_and_padding_at_minimum_size(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    let (_project, handle, view) = super::super::ui_tests::fixture(cx);
+    cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+    cx.update(|cx| {
+        view.update(cx, |this, cx| {
+            let failure = session("failed", State::Failed);
+            this.serve.session = Some(failure.clone());
+            let text = "Rojo output\n".repeat(11) + "Check the logs and restart manually.";
+            this.show_serve_logs(failure.identity(), text, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let output = window.find("serve-log-output").bounds();
+        let rows = window
+            .within("serve-log-output")
+            .find("input-state")
+            .bounds();
+        assert!(rows.size.height > px(0.));
+        assert!(rows.bottom() < output.bottom(), "{rows:?} in {output:?}");
+        assert!(output.bottom() <= window.viewport_size().height);
+    })
+    .unwrap();
+}

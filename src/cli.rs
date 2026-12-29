@@ -88,14 +88,18 @@ pub enum Command {
     },
     /// Serve a saved Rojo project on 127.0.0.1 (Windows)
     ///
-    /// Start one session per Windows user. Restore missing tools and packages
-    /// separately. Open the Rojo plugin in Studio and connect to the displayed
-    /// address and port. Press Ctrl+C here to stop a foreground session.
-    /// Use "start" to keep serving after this terminal closes. External servers stay running.
+    /// Run one rproj session per Windows user, shared with Desktop. Foreground
+    /// output streams here even without --verbose. Only Ctrl+C in this terminal
+    /// stops foreground Serve. Use "rproj serve start" for a background session.
     ///
-    /// Rojo output streams even without --verbose. Serve uses Windows netstat
-    /// to verify the listener. It overrides any network address for this session
-    /// and leaves the saved file unchanged.
+    /// Restore missing tools, sources and packages separately. Serve overrides
+    /// serveAddress for this session and leaves the file unchanged. If the port
+    /// is busy, use the suggested PowerShell command or choose another --port.
+    /// Servers started by VS Code or Rojo stay under their original control.
+    ///
+    /// "Serving" means Windows netstat verified the local Rojo listener.
+    /// Open the intended place in Studio, check the address and port in the
+    /// Rojo plugin and select Connect. Confirm the connection in the plugin.
     #[command(
         help_template = "{about-with-newline}\n[Usage] {usage}\n\n{all-args}{after-help}",
         args_conflicts_with_subcommands = true,
@@ -162,6 +166,11 @@ pub struct ServeOptions {
 #[derive(Subcommand)]
 pub enum ServeCommand {
     /// Start a background Rojo server on 127.0.0.1 until stopped or signed out
+    ///
+    /// Closing Desktop or this terminal leaves the server running. Check
+    /// "rproj serve status" from any folder before connecting in Studio.
+    /// After a failure, read "rproj serve logs", fix the cause and start again.
+    /// Use "rproj serve stop" before switching projects from the CLI.
     #[command(help_template = "{about-with-newline}\n[Usage] {usage}\n\n{all-args}")]
     Start(ServeOptions),
     /// Show the current project, address and port from any folder

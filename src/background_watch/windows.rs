@@ -783,7 +783,7 @@ fn supervisor(root: &Path, project: &Path, nonce: String) -> Result<()> {
         nonce,
         project: project.into(),
         state: State::Preparing,
-        message: "Restoring tools and packages. Stop finishes the active recovery command.".into(),
+        message: "Preparing the sourcemap. Stop waits for any active recovery command.".into(),
         address: listener.local_addr()?,
         token: random_token()?,
         supervisor: std::process::id(),

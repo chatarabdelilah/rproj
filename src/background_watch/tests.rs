@@ -916,6 +916,9 @@ fn supervisor_lifecycle_detachment_recovery_and_tree_cleanup() {
                 session.project.join("recovery-started").exists()
             });
             let snapshot = status_at(&session.root).unwrap().unwrap();
+            // This same message precedes the engine's choice to reuse Serve inputs.
+            assert_eq!(snapshot.state, State::Preparing);
+            assert!(snapshot.message.contains("Preparing the sourcemap"));
             assert_eq!(
                 request(&snapshot, &snapshot.token, "stop").unwrap().state,
                 State::Stopping
