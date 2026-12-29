@@ -318,11 +318,7 @@ impl Workbench {
                     revision: self.serve.revision,
                 };
                 let current = retry.clone();
-                let port = s
-                    .suggested_port
-                    .and(s.address)
-                    .and_then(|address| NonZeroU16::new(address.port()))
-                    .or(s.requested_port);
+                let port = s.port();
                 buttons = buttons.child(
                     Button::new("serve-retry")
                         .label("Retry")

@@ -201,14 +201,9 @@ impl Pending {
                 s.mode == Mode::Background
                     && s.project == request.project
                     && previous.as_ref().is_none_or(|old| old.id != s.id)
-                    && match s.state {
-                        State::Serving => s.address.is_some_and(|address| {
-                            request.port.is_none_or(|p| p.get() == address.port())
-                        }),
-                        State::Failed => s.requested_port == request.port,
-                        State::Stopped => true,
-                        _ => false,
-                    }
+                    && request.port.is_none_or(|port| s.port() == Some(port))
+                    && matches!(s.state, State::Serving | State::Failed | State::Stopped)
+                    && (s.state != State::Serving || s.port().is_some())
             }
             _ => false,
         }
@@ -239,7 +234,8 @@ impl Workbench {
         }
         let sender = self.sender.clone();
         std::thread::spawn(move || {
-            files.retain(|file| rproj_core::serve::same_project(&project, file));
+            // The switch worker repeats the check and blocks Stop on errors.
+            files.retain(|file| rproj_core::serve::same_project(&project, file).unwrap_or(false));
             let _ = sender.send(Event::ServeAliases(id, files));
         });
     }

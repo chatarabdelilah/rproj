@@ -102,7 +102,6 @@ impl Record {
                 state: State::Starting,
                 project: project.into(),
                 address: None,
-                requested_port: None,
                 suggested_port: None,
                 message: String::new(),
             },
@@ -322,12 +321,6 @@ async fn checked(root: &Path, stop: bool, expected: Option<&Identity>) -> Result
         };
         if !matches!(record.session.state, State::Stopped | State::Failed) {
             record.session.state = State::Failed;
-            // An abrupt exit bypasses normal failure publication. Retry the
-            // endpoint shown to the user, including a temporary port.
-            record.session.requested_port = record
-                .session
-                .address
-                .and_then(|address| std::num::NonZeroU16::new(address.port()));
             record.session.message = "The owner exited. Restart Serve manually.".into();
         }
         return Ok(Some(record.session));

@@ -47,8 +47,6 @@ pub struct Session {
     pub project: PathBuf,
     pub address: Option<SocketAddrV4>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_port: Option<NonZeroU16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_port: Option<NonZeroU16>,
     pub message: String,
 }
@@ -61,6 +59,11 @@ pub struct Identity {
 }
 
 impl Session {
+    /// Retry the displayed endpoint, including records from earlier clients.
+    pub fn port(&self) -> Option<NonZeroU16> {
+        self.address.and_then(|a| NonZeroU16::new(a.port()))
+    }
+
     pub fn identity(&self) -> Identity {
         Identity {
             id: self.id.clone(),
@@ -127,8 +130,11 @@ impl Request {
 
 /// Use the filesystem's case and alias rules for saved project choices.
 /// May open both paths, so call this away from the UI thread.
-pub fn same_project(left: &Path, right: &Path) -> bool {
-    left == right || same_file::is_same_file(left, right).unwrap_or(false)
+pub fn same_project(left: &Path, right: &Path) -> std::io::Result<bool> {
+    if left == right {
+        return Ok(true);
+    }
+    same_file::is_same_file(left, right)
 }
 
 /// Both paths must already have existing components and aliases resolved on Windows.
@@ -246,17 +252,30 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("MainΣ.project.json");
         std::fs::File::create_new(&path).unwrap();
-        assert!(same_project(&path, &path.canonicalize().unwrap()));
+        assert!(same_project(&path, &path.canonicalize().unwrap()).unwrap());
+        assert!(same_project(&path, &dir.path().join("missing.project.json")).is_err());
         for name in ["mainΣ.project.json", "Mainσ.project.json"] {
             let other = dir.path().join(name);
             match std::fs::File::create_new(&other) {
-                Ok(_) => assert!(!same_project(&path, &other)),
+                Ok(_) => assert!(!same_project(&path, &other).unwrap()),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    assert!(same_project(&path, &other));
+                    assert!(same_project(&path, &other).unwrap());
                 }
                 Err(e) => panic!("{e}"),
             }
         }
+    }
+
+    #[test]
+    fn previous_failed_session_retries_its_displayed_port() {
+        let session: Session = serde_json::from_value(json!({
+            "id": "previous", "mode": "Background", "state": "Failed",
+            "project": "default.project.json", "address": "127.0.0.1:4002",
+            "message": "Rojo exited."
+        }))
+        .unwrap();
+        assert_eq!(session.port(), NonZeroU16::new(4002));
+        assert!(session.suggested_port.is_none());
     }
 
     #[test]

@@ -75,7 +75,8 @@ pub(crate) fn worker(control: Control) -> Result<Report> {
                         "Cannot verify the original server. Check Serve status before switching.",
                     )?;
                 ensure!(
-                    !rproj_core::serve::same_project(&current.project, &request.project),
+                    !rproj_core::serve::same_project(&current.project, &request.project)
+                        .context("Cannot compare the two Rojo project files. Restore access to both files or stop the current server manually.")?,
                     "This Rojo project is already serving."
                 );
                 let address = target.status.address;
@@ -181,7 +182,12 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         .as_deref()
         .unwrap_or(Path::new(PROJECT_FILE));
     let project = std::path::absolute(selected)?;
-    let record = session::Record::new(id, mode, &project)?;
+    let mut record = session::Record::new(id, mode, &project)?;
+    // Keep an explicit endpoint through interrupted preparation. Only the
+    // listener check can transition this record from Starting to Serving.
+    record.session.address = options
+        .port
+        .map(|port| SocketAddrV4::new(std::net::Ipv4Addr::LOCALHOST, port.get()));
     let mut owner = Owner {
         storage,
         deadline: Instant::now() + Duration::from_secs(30),
@@ -205,7 +211,6 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
     if let Err(error) = &result {
         // Keep retry metadata out of the live record. Existing CLI clients
         // must serialize the same complete record for the pipe handshake.
-        owner.record.session.requested_port = options.port;
         if let Some(busy) = error.downcast_ref::<Busy>() {
             owner.record.session.suggested_port = std::num::NonZeroU16::new(busy.next);
         }

@@ -333,16 +333,26 @@ fn background() {
     drop(outputs);
     // Simulate an uninterruptible filesystem read. Stop must report the
     // unconfirmed cleanup and let this worker exit before a manual retry.
-    let blocked = command(&start)
-        .env("RPROJ_TEST_STALLED_READ", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let blocked = command(&[
+        "serve",
+        "start",
+        "--project",
+        CUSTOM,
+        "--port",
+        &selected.to_string(),
+    ])
+    .env("RPROJ_TEST_STALLED_READ", "1")
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let reply = command(&status).output().unwrap();
         if String::from_utf8_lossy(&reply.stdout).contains("Starting Serve") {
+            assert!(
+                String::from_utf8_lossy(&reply.stdout).contains(&format!("127.0.0.1:{selected}"))
+            );
             break;
         }
         assert!(Instant::now() < deadline, "{reply:?}");
@@ -509,7 +519,7 @@ fn background() {
     success(&mut command(&status), "Serve failed");
     let abandoned = query();
     assert_eq!(abandoned.state, State::Failed);
-    assert_eq!(abandoned.requested_port.unwrap().get(), selected);
+    assert_eq!(abandoned.port().unwrap().get(), selected);
     failure(&mut command(&start), &retry_prefix(&f));
     let other = Fixture::new();
     success(command(&logs).current_dir(&other.root), &retry_prefix(&f));
@@ -522,12 +532,12 @@ fn background() {
     assert!(TcpStream::connect(replacement.local_addr().unwrap()).is_ok());
     drop(replacement);
     let failed = query();
-    assert_eq!(failed.requested_port.unwrap().get(), selected);
+    assert_eq!(failed.port().unwrap().get(), selected);
     assert!(failed.suggested_port.is_some());
     let retry = |previous| Control::Start {
         request: Request {
             project: failed.project.clone(),
-            port: failed.requested_port,
+            port: failed.port(),
         },
         previous: Some(previous),
     };

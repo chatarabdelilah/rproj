@@ -64,7 +64,6 @@ fn session(id: &str, state: State) -> Session {
         project: PathBuf::from("Game A").join("Lobby Room.project.json"),
         address: Some("127.0.0.1:34872".parse().unwrap()),
         message: String::new(),
-        requested_port: None,
         suggested_port: None,
     }
 }
