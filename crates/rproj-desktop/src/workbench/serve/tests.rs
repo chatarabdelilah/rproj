@@ -80,6 +80,25 @@ fn switch(owner: Identity) -> Control {
 }
 
 #[test]
+fn temporary_port_requires_the_confirmed_endpoint_in_the_live_report() {
+    let mut live = session("replacement", State::Serving);
+    let pending = super::Pending {
+        id: 1,
+        control: Control::Start {
+            request: Request {
+                project: live.project.clone(),
+                port: std::num::NonZeroU16::new(34872),
+            },
+            previous: None,
+        },
+        revision: 1,
+    };
+    assert!(pending.accepts(&Report::Status(Some(live.clone()))));
+    live.address = Some("127.0.0.1:34873".parse().unwrap());
+    assert!(!pending.accepts(&Report::Status(Some(live))));
+}
+
+#[test]
 fn foreground_and_unverified_owners_never_switch() {
     let mut live = session("first", State::Serving);
     live.mode = Mode::Foreground;
@@ -167,6 +186,7 @@ fn background_failure_expands_once_and_preserves_output_across_projects(cx: &mut
             this.activity.set_origin(Some("Game B · Check".into()));
             this.activity.append_stream(false, "before ");
             let mut failure = session("one", State::Failed);
+            failure.project = PathBuf::from(r"\\?\C:\Game A\Lobby.project.json");
             failure.message = "Rojo exited unexpectedly.".into();
             for first in [true, false] {
                 let poll = this.serve.begin(Control::Status).unwrap();
@@ -183,7 +203,8 @@ fn background_failure_expands_once_and_preserves_output_across_projects(cx: &mut
             assert!(
                 this.activity
                     .displayed()
-                    .any(|s| s.contains("Game A") && s.contains("unexpectedly"))
+                    .any(|s| s.contains(r"\\?\C:\Game A\Lobby.project.json")
+                        && s.contains("unexpectedly"))
             );
             cx.notify();
         })

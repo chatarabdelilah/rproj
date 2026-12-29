@@ -200,9 +200,15 @@ impl Pending {
             (Control::Start { request, previous }, Report::Status(Some(s))) => {
                 s.mode == Mode::Background
                     && s.project == request.project
-                    && s.requested_port == request.port
                     && previous.as_ref().is_none_or(|old| old.id != s.id)
-                    && matches!(s.state, State::Serving | State::Stopped | State::Failed)
+                    && match s.state {
+                        State::Serving => s.address.is_some_and(|address| {
+                            request.port.is_none_or(|p| p.get() == address.port())
+                        }),
+                        State::Failed => s.requested_port == request.port,
+                        State::Stopped => true,
+                        _ => false,
+                    }
             }
             _ => false,
         }
@@ -281,7 +287,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let origin = project
-            .map(|p| format!("{} · Serve", overview::display_path(p)))
+            .map(|p| format!("{} · Serve", p.display()))
             .unwrap_or_else(|| "Serve".into());
         let summary = if failure {
             "Serve needs attention. Check Activity.".to_owned()

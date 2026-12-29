@@ -203,6 +203,14 @@ impl Record {
         Ok(true)
     }
 
+    #[cfg(test)]
+    pub(super) async fn previous_client_status(mut self) -> Result<()> {
+        // A client from before Desktop Serve only knows the original fields.
+        self.session.requested_port = None;
+        self.session.suggested_port = None;
+        timeout(Duration::from_secs(5), self.contact(false)).await?
+    }
+
     async fn contact(&self, stop: bool) -> Result<()> {
         let mut pipe = loop {
             match ClientOptions::new().open(self.name()?) {

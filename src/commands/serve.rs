@@ -181,8 +181,7 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         .as_deref()
         .unwrap_or(Path::new(PROJECT_FILE));
     let project = std::path::absolute(selected)?;
-    let mut record = session::Record::new(id, mode, &project)?;
-    record.session.requested_port = options.port;
+    let record = session::Record::new(id, mode, &project)?;
     let mut owner = Owner {
         storage,
         deadline: Instant::now() + Duration::from_secs(30),
@@ -204,6 +203,9 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
     // replace terminal output or escape this session's ownership.
     let result = result.and(owner.output.flush().await);
     if let Err(error) = &result {
+        // Keep retry metadata out of the live record. Existing CLI clients
+        // must serialize the same complete record for the pipe handshake.
+        owner.record.session.requested_port = options.port;
         if let Some(busy) = error.downcast_ref::<Busy>() {
             owner.record.session.suggested_port = std::num::NonZeroU16::new(busy.next);
         }

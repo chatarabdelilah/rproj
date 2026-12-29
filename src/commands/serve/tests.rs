@@ -532,6 +532,14 @@ fn background() {
     success(&mut desktop(retry(failed.identity())), "Serving");
     let replacement = query();
     assert_ne!(replacement.identity(), failed.identity());
+    assert_eq!(replacement.address.unwrap().port(), selected);
+    let explicit = session::read::<session::Record>(&storage, "session.json")
+        .unwrap()
+        .unwrap();
+    runtime()
+        .unwrap()
+        .block_on(explicit.previous_client_status())
+        .unwrap();
     failure(
         &mut desktop(stop_owner(failed.identity())),
         "changed sessions",

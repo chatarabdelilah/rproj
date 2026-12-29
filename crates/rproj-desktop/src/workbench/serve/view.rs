@@ -22,7 +22,15 @@ impl Workbench {
         let original = previous.clone();
         let files = self.serve.files.clone();
         let default = self.project.as_ref().map(|root| root.join(PROJECT_FILE));
-        let active = self.serve.aliases.clone();
+        let mut active = self.serve.aliases.clone();
+        if let Some(s) = self
+            .serve
+            .session
+            .as_ref()
+            .filter(|s| s.state == State::Serving)
+        {
+            active.push(s.project.clone());
+        }
         DropdownButton::new("rojo-serve")
             .flex_1()
             .with_size(height)
