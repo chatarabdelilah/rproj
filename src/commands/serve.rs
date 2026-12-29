@@ -107,6 +107,13 @@ pub(crate) fn worker(control: Control) -> Result<Report> {
                 request.project.is_absolute(),
                 "Choose a saved Rojo project file."
             );
+            // A file can disappear while a menu is open. Reject it before
+            // replacing the previous background session and its output.
+            ensure!(
+                crate::path_identity::identity(&request.project, false)?.is_some(),
+                "Cannot find \"{}\". Choose a saved Rojo project file.",
+                request.project.display()
+            );
             let options = ServeOptions {
                 project: Some(request.project),
                 port: request.port,

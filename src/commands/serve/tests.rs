@@ -154,7 +154,7 @@ fn foreground() {
                     None
                 };
                 let report = super::worker(serde_json::from_str(&args[1])?)?;
-                println!("{}", serde_json::to_string(&report)?);
+                println!("\n{}", serde_json::to_string(&report)?);
                 return Ok(());
             }
             let cli = crate::Cli::parse_from(["rproj".to_owned()].into_iter().chain(args));
@@ -534,6 +534,18 @@ fn background() {
     let failed = query();
     assert_eq!(failed.port().unwrap().get(), selected);
     assert!(failed.suggested_port.is_some());
+    failure(
+        &mut desktop(Control::Start {
+            request: Request {
+                project: f.root.join("missing.project.json"),
+                port: None,
+            },
+            previous: Some(failed.identity()),
+        }),
+        "Choose a saved Rojo project file",
+    );
+    assert_eq!(query(), failed);
+    success(&mut command(&logs), &format!("Port {selected} is busy"));
     let retry = |previous| Control::Start {
         request: Request {
             project: failed.project.clone(),

@@ -21,7 +21,20 @@ impl Workbench {
         let previous = self.serve.owner();
         let original = previous.clone();
         let files = self.serve.files.clone();
-        let default = self.project.as_ref().map(|root| root.join(PROJECT_FILE));
+        let default = self
+            .project
+            .as_ref()
+            .filter(|_| {
+                self.snapshot
+                    .as_ref()
+                    .is_some_and(|s| s.files.rojo.state != rproj_core::FileState::Missing)
+            })
+            .map(|root| root.join(PROJECT_FILE));
+        let hint = if default.is_some() {
+            "Serve the saved default.project.json on this computer."
+        } else {
+            "No default.project.json. Choose another saved Rojo file from the menu."
+        };
         let mut active = self.serve.aliases.clone();
         if let Some(s) = self
             .serve
@@ -39,13 +52,13 @@ impl Workbench {
                 Button::new("serve-default")
                     .flex_1()
                     .h(height)
-                    .disabled(default.as_ref().is_some_and(|path| active.contains(path)))
+                    .disabled(default.as_ref().is_none_or(|path| active.contains(path)))
                     .accessibility_label("Serve")
                     .when(!compact, |b| {
                         b.child(Icon::new(gpui_kit::assets::IconName::Server).small())
                     })
                     .child("Serve")
-                    .tooltip("Serve the saved default.project.json on this computer.")
+                    .tooltip(hint)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(path) = &default {
                             this.choose_serve(path.clone(), revision, original.clone(), window, cx);
