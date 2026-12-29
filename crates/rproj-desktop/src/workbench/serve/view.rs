@@ -310,7 +310,11 @@ impl Workbench {
                     revision: self.serve.revision,
                 };
                 let current = retry.clone();
-                let port = s.requested_port;
+                let port = s
+                    .suggested_port
+                    .and(s.address)
+                    .and_then(|address| NonZeroU16::new(address.port()))
+                    .or(s.requested_port);
                 buttons = buttons.child(
                     Button::new("serve-retry")
                         .label("Retry")
@@ -417,8 +421,8 @@ impl Workbench {
                     let owner = view.clone();
                     dialog.child(format!("Port {port} is busy. The current server was left running. Retry the switch on that port or choose another."))
                         .child(Button::new("retry-switch").label("Retry").on_click(move |_, window, cx| {
-                            let original = retry.switch_to.as_ref().and_then(|request| request.port);
-                            if owner.update(cx, |this, cx| this.retry_serve(&retry, original, cx)).unwrap_or(false) {
+                            let Some(original) = NonZeroU16::new(port) else { return };
+                            if owner.update(cx, |this, cx| this.retry_serve(&retry, Some(original), cx)).unwrap_or(false) {
                                 window.close_dialog(cx);
                             }
                         }))

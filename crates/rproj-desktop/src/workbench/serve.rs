@@ -12,6 +12,7 @@ pub(super) struct Panel {
     pub(super) files: Vec<PathBuf>,
     aliases: Vec<PathBuf>,
     alias_query: u64,
+    alias_pending: bool,
     session: Option<Session>,
     checked: bool,
     problem: Option<String>,
@@ -75,11 +76,22 @@ pub(super) fn projects(root: &Path) -> Vec<PathBuf> {
 impl Panel {
     fn invalidate_aliases(&mut self) {
         self.aliases.clear();
+        self.alias_pending = false;
         self.alias_query = self.alias_query.wrapping_add(1);
     }
 
+    fn begin_aliases(&mut self) -> Option<u64> {
+        if self.alias_pending {
+            return None;
+        }
+        self.alias_pending = true;
+        self.alias_query = self.alias_query.wrapping_add(1);
+        Some(self.alias_query)
+    }
+
     pub(super) fn accept_aliases(&mut self, id: u64, files: Vec<PathBuf>) {
-        if self.alias_query == id {
+        if self.alias_pending && self.alias_query == id {
+            self.alias_pending = false;
             self.aliases = files;
         }
     }
@@ -199,7 +211,6 @@ impl Pending {
 
 impl Workbench {
     pub(super) fn refresh_serve_aliases(&mut self) {
-        self.serve.invalidate_aliases();
         let Some(active) = self
             .serve
             .session
@@ -209,13 +220,17 @@ impl Workbench {
             return;
         };
         let Some(root) = &self.project else { return };
-        let id = self.serve.alias_query;
+        let project = active.project.clone();
+        // A slow filesystem lookup may span several inspections. Leave the
+        // last matches visible and let that lookup finish before refreshing.
+        let Some(id) = self.serve.begin_aliases() else {
+            return;
+        };
         let mut files = self.serve.files.clone();
         let default = root.join(rproj_core::build::PROJECT_FILE);
         if !files.contains(&default) {
             files.push(default);
         }
-        let project = active.project.clone();
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             files.retain(|file| rproj_core::serve::same_project(&project, file));
@@ -266,12 +281,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let origin = project
-            .map(|p| {
-                format!(
-                    "{} · Serve",
-                    overview::display_path(p.parent().unwrap_or(p))
-                )
-            })
+            .map(|p| format!("{} · Serve", overview::display_path(p)))
             .unwrap_or_else(|| "Serve".into());
         let summary = if failure {
             "Serve needs attention. Check Activity.".to_owned()
@@ -387,6 +397,11 @@ impl Workbench {
         self.serve.problem = None;
         self.serve.checked = true;
         if self.serve.session != session {
+            if self.serve.owner() != session.as_ref().map(Session::identity)
+                || session.as_ref().is_none_or(|s| s.state != State::Serving)
+            {
+                self.serve.invalidate_aliases();
+            }
             self.serve.session = session.clone();
             self.refresh_serve_aliases();
             if let Some(s) = &session {

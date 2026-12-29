@@ -8,10 +8,18 @@ use gpui_kit::test::TestWindowExt;
 #[test]
 fn delayed_file_matches_do_not_disable_another_projects_controls() {
     let mut panel = Panel::default();
-    let query = panel.alias_query;
+    let active = PathBuf::from("default.project.json");
+    let first = panel.begin_aliases().unwrap();
+    panel.accept_aliases(first, vec![active.clone()]);
+    let query = panel.begin_aliases().unwrap();
+    assert!(panel.begin_aliases().is_none());
+    assert!(panel.aliases.contains(&active));
     panel.change_project();
-    panel.accept_aliases(query, vec!["default.project.json".into()]);
+    let next = panel.begin_aliases().unwrap();
+    panel.accept_aliases(query, vec![active]);
     assert!(panel.aliases.is_empty());
+    panel.accept_aliases(next, vec!["custom.project.json".into()]);
+    assert_eq!(panel.aliases, vec![PathBuf::from("custom.project.json")]);
 }
 
 #[gpui_kit::test]
@@ -136,11 +144,9 @@ fn stale_polls_and_failed_switches_cannot_replace_the_displayed_session(cx: &mut
                 Ok(Report::Status(Some(session("three", State::Stopped)))),
                 cx,
             );
-            assert!(
-                this.activity
-                    .displayed()
-                    .any(|line| line.contains("Game B") && line.contains("Cannot start Serve"))
-            );
+            assert!(this.activity.displayed().any(|line| line.contains("Game B")
+                && line.contains("default.project.json")
+                && line.contains("Cannot start Serve")));
             assert!(this.serve.pending.is_none());
         })
     })
