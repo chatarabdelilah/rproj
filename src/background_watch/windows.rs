@@ -641,6 +641,12 @@ fn start_at(root: &Path, project: &Path, exe: &Path) -> Result<Snapshot> {
         );
         return Ok(snapshot);
     }
+    // Report restoration conflicts to both launchers before acknowledging
+    // background Watch. The engine repeats this check under its own guard.
+    if crate::commands::serve::Access::new(&project)?.serving() {
+        let graph = crate::config::project_file::load_from(&project)?;
+        crate::commands::serve::prepared(&project, graph.as_ref(), false)?;
+    }
     let nonce = random_token()?;
     let child = detached::spawn(exe, root, &project, &nonce)
         .context("Could not detach background Watch. The launcher may prohibit job breakaway; launch rproj from a normal Windows terminal and retry")?;

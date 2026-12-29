@@ -12,7 +12,7 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap, CreationFlags, JobObject, K
 use rproj_core::{
     FileState, PresenceState, Realm,
     build::PROJECT_FILE,
-    serve::{Mode, Request, State, Status},
+    serve::{Control, Mode, Report, Request, State, Status},
 };
 
 use super::build::paths;
@@ -37,6 +37,54 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?)
+}
+
+pub(crate) fn worker(control: Control) -> Result<Report> {
+    let root = &compatibility::storage()?;
+    let runtime = runtime()?;
+    let session = match control {
+        Control::Status => runtime.block_on(session::current(root, false))?,
+        Control::Logs(owner) => {
+            let text = output::recent(root, Some(&owner))?;
+            return Ok(Report::Logs { owner, text });
+        }
+        Control::Stop { owner, switch_to } => {
+            let _target = if let Some(request) = switch_to {
+                ensure!(
+                    request.project.is_absolute(),
+                    "Choose a saved Rojo project file."
+                );
+                // Validate before interrupting the old owner. The new owner
+                // repeats inspection under its gate and checks the freed port.
+                let target = inspect(&request)
+                    .context("Cannot switch Serve. Check the selected file and retry.")?;
+                ensure!(
+                    runtime
+                        .block_on(session::current(root, false))?
+                        .is_some_and(|s| s.identity() == owner
+                            && s.mode == Mode::Background
+                            && s.state == State::Serving),
+                    "Cannot verify the original server. Check Serve status before switching."
+                );
+                Some(target)
+            } else {
+                None
+            };
+            Some(runtime.block_on(session::stop(root, &owner))?)
+        }
+        Control::Start { request, previous } => {
+            ensure!(
+                request.project.is_absolute(),
+                "Choose a saved Rojo project file."
+            );
+            let options = ServeOptions {
+                project: Some(request.project),
+                port: request.port,
+            };
+            Some(runtime.block_on(background::launch(root, options, Some(&previous)))?)
+        }
+    };
+    Ok(Report::Status(session))
 }
 
 pub(crate) fn run(options: ServeOptions, action: Option<ServeCommand>) -> Result<()> {
@@ -104,7 +152,8 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
         .as_deref()
         .unwrap_or(Path::new(PROJECT_FILE));
     let project = std::path::absolute(selected)?;
-    let record = session::Record::new(id, mode, &project)?;
+    let mut record = session::Record::new(id, mode, &project)?;
+    record.session.requested_port = options.port;
     let mut owner = Owner {
         storage,
         deadline: Instant::now() + Duration::from_secs(30),
@@ -126,6 +175,9 @@ async fn serve(storage: &Path, id: String, mode: Mode, options: ServeOptions) ->
     // replace terminal output or escape this session's ownership.
     let result = result.and(owner.output.flush().await);
     if let Err(error) = &result {
+        if let Some(busy) = error.downcast_ref::<Busy>() {
+            owner.record.session.suggested_port = std::num::NonZeroU16::new(busy.next);
+        }
         let message = &mut owner.record.session.message;
         if !message.is_empty() {
             message.push('\n');
@@ -231,7 +283,16 @@ async fn run_owner(
     .await
 }
 
-fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Result<Prepared> {
+struct Inputs {
+    watch: crate::background_watch::windows::MutationGuard,
+    rojo: PathBuf,
+    status: Status,
+    sources: Vec<fs::File>,
+    mounts: Vec<PathBuf>,
+    projects: Vec<PathBuf>,
+}
+
+fn inspect(request: &Request) -> Result<Inputs> {
     let project = request.project.as_path();
     ensure!(
         project
@@ -245,7 +306,6 @@ fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Resu
     let root = project
         .parent()
         .context("Choose a saved Rojo project file.")?;
-    let gate = compatibility::Gate::start(root)?;
     let rojo = crate::steps::executable("rojo")
         .context("Rojo is missing. Restore Rojo on PATH and retry Serve.")?;
     let (source, document) = paths::document(project)?;
@@ -259,9 +319,33 @@ fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Resu
         true,
         &mut projects,
     )?;
-    let _watch = crate::background_watch::windows::serve_guard(root, &mounts)
+    let watch = crate::background_watch::windows::serve_guard(root, &mounts)
         .context("Wait for Watch preparation to finish before starting Serve.")?;
     packages(root, &mounts)?;
+    Ok(Inputs {
+        watch,
+        rojo,
+        status,
+        sources,
+        mounts,
+        projects,
+    })
+}
+
+fn prepare(request: Request, selection: Option<&Path>, background: bool) -> Result<Prepared> {
+    let project = request.project.as_path();
+    let root = project
+        .parent()
+        .context("Choose a saved Rojo project file.")?;
+    let gate = compatibility::Gate::start(root)?;
+    let Inputs {
+        watch: _watch,
+        rojo,
+        status,
+        sources,
+        mounts,
+        projects,
+    } = inspect(&request)?;
     // Report a busy port before waiting for a Build reservation. Keep the
     // selected address and override guidance even on a failed reservation.
     let reservation = available(status.address, selection, background).and_then(|()| {
@@ -308,7 +392,7 @@ fn packages(root: &Path, mounts: &[PathBuf]) -> Result<()> {
 
 // While serving, Watch and Test must reuse prepared inputs. Even a nominally
 // idempotent install can replace an entire package tree under Rojo.
-pub(super) fn prepared(
+pub(crate) fn prepared(
     root: &Path,
     project: Option<&crate::graph::ProjectGraph>,
     testing: bool,
@@ -354,6 +438,20 @@ fn quote_powershell(value: &str) -> String {
     quoted
 }
 
+#[derive(Debug)]
+struct Busy {
+    next: u16,
+    message: String,
+}
+
+impl std::fmt::Display for Busy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Busy {}
+
 fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> anyhow::Error {
     let mode = if background { " start" } else { "" };
     let port = address.port();
@@ -366,9 +464,9 @@ fn busy(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> an
     let flag = selection
         .map(|p| format!(" --project '{}'", quote_powershell(&p.to_string_lossy())))
         .unwrap_or_default();
-    anyhow::anyhow!(
+    Busy { next, message: format!(
         "Port {port} is busy. Leave the existing server running and retry in PowerShell with\nrproj serve{mode}{flag} --port {next}"
-    )
+    ) }.into()
 }
 
 fn available(address: SocketAddrV4, selection: Option<&Path>, background: bool) -> Result<()> {

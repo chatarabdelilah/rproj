@@ -143,6 +143,11 @@ fn foreground() {
             if args == ["check"] {
                 return crate::workbench::run_check(&std::env::current_dir()?);
             }
+            if args.first().is_some_and(|verb| verb == "serve-v1") {
+                let report = super::worker(serde_json::from_str(&args[1])?)?;
+                println!("{}", serde_json::to_string(&report)?);
+                return Ok(());
+            }
             let cli = crate::Cli::parse_from(["rproj".to_owned()].into_iter().chain(args));
             crate::dispatch(cli)
         });
@@ -374,6 +379,58 @@ fn background() {
     success(&mut command(&status), "Background");
     let recent = success(&mut command(&logs), "Fixture listener");
     assert!(recent.contains(CUSTOM) && !recent.contains("Fixture startup failure"));
+    let desktop =
+        |control: Control| command(&["serve-v1", &serde_json::to_string(&control).unwrap()]);
+    let report = |control| {
+        let output = desktop(control).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        // The subprocess is a test binary with its own stdout banner.
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .find_map(|line| serde_json::from_str::<Report>(line).ok())
+            .unwrap()
+    };
+    let query = || {
+        let Report::Status(Some(s)) = report(Control::Status) else {
+            panic!("Missing session")
+        };
+        s
+    };
+    let live = query();
+    assert_eq!(live.state, State::Serving);
+    let owner = live.identity();
+    let mut stale = owner.clone();
+    stale.id.push('x');
+    let stop_owner = |owner| Control::Stop {
+        owner,
+        switch_to: None,
+    };
+    failure(&mut desktop(stop_owner(stale.clone())), "changed sessions");
+    failure(&mut desktop(Control::Logs(stale)), "changed sessions");
+    let mut other_project = owner.clone();
+    other_project.project = f.root.join(PROJECT_FILE);
+    failure(&mut desktop(stop_owner(other_project)), "changed sessions");
+    failure(
+        &mut desktop(Control::Stop {
+            owner: owner.clone(),
+            switch_to: Some(Request {
+                project: f.root.join("missing.project.json"),
+                port: None,
+            }),
+        }),
+        "Cannot switch Serve",
+    );
+    let Report::Logs {
+        owner: logged,
+        text,
+    } = report(Control::Logs(owner.clone()))
+    else {
+        panic!("Missing logs")
+    };
+    assert_eq!(logged, owner);
+    assert!(recent.trim_end().ends_with(text.trim_end()));
+    assert_eq!(query(), live);
     fs::copy(shim.join("rojo.exe"), shim.join("lute.exe")).unwrap();
     fs::create_dir(f.root.join(".lute")).unwrap();
     fs::write(f.root.join(".lute/check.luau"), "").unwrap();
@@ -390,6 +447,7 @@ fn background() {
     graph.package_workflow = crate::config::PackageWorkflow::Wally;
     crate::config::project_file::save_to(&graph, &f.root).unwrap();
     failure(&mut command(&["watch"]), "rproj serve stop");
+    failure(&mut command(&["watch", "start"]), "rproj serve stop");
     failure(&mut command(&["test", "--", "tests"]), "rproj serve stop");
     assert!(!f.root.join("wally.lock").exists());
     fs::remove_file(manifest).unwrap();
@@ -451,6 +509,26 @@ fn background() {
     );
     assert!(TcpStream::connect(replacement.local_addr().unwrap()).is_ok());
     drop(replacement);
+    let failed = query();
+    assert_eq!(failed.requested_port.unwrap().get(), selected);
+    assert!(failed.suggested_port.is_some());
+    let retry = |previous| Control::Start {
+        request: Request {
+            project: failed.project.clone(),
+            port: failed.requested_port,
+        },
+        previous: Some(previous),
+    };
+    failure(&mut desktop(retry(owner)), "changed sessions");
+    success(&mut desktop(retry(failed.identity())), "Serving");
+    let replacement = query();
+    assert_ne!(replacement.identity(), failed.identity());
+    failure(
+        &mut desktop(stop_owner(failed.identity())),
+        "changed sessions",
+    );
+    success(&mut desktop(stop_owner(replacement.identity())), "Stopped");
+    TcpListener::bind(("127.0.0.1", selected)).unwrap();
     success(&mut command(&start), "Serving");
     fs::write(f.root.join("exit-listener"), "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);

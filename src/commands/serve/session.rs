@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use rproj_core::serve::{Mode, Session, State};
+use rproj_core::serve::{Identity, Mode, Session, State};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -102,6 +102,8 @@ impl Record {
                 state: State::Starting,
                 project: project.into(),
                 address: None,
+                requested_port: None,
+                suggested_port: None,
                 message: String::new(),
             },
             token: random_token()?,
@@ -259,6 +261,14 @@ pub(super) fn describe(session: &Session) -> String {
 }
 
 pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> {
+    checked(root, stop, None).await
+}
+
+pub(super) fn last_owner(root: &Path) -> Result<Option<Identity>> {
+    Ok(read::<Record>(root, RECORD)?.map(|record| record.session.identity()))
+}
+
+async fn checked(root: &Path, stop: bool, expected: Option<&Identity>) -> Result<Option<Session>> {
     let locked = held(root)?;
     let cached = read::<Record>(root, RECORD);
     if !locked {
@@ -280,6 +290,13 @@ pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> 
         return Ok(Some(record.session));
     }
     let mut record = cached.ok().flatten().context(UNRESPONSIVE)?;
+    if let Some(expected) = expected {
+        ensure!(
+            record.session.identity() == *expected,
+            "Serve changed sessions. Check the current project before retrying."
+        );
+        ensure!(record.session.mode == Mode::Background, "{FOREGROUND}");
+    }
     for _ in 0..3 {
         if !matches!(
             record.session.state,
@@ -298,7 +315,8 @@ pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> 
         let Some(next) = read::<Record>(root, RECORD)? else {
             break;
         };
-        if next.session.id != record.session.id
+        if next.session.identity() != record.session.identity()
+            || next.session.mode != record.session.mode
             || next.session == record.session
             || (next.token != record.token && !next.token.is_empty())
         {
@@ -340,17 +358,43 @@ pub(super) async fn show(root: &Path, stop: bool) -> Result<()> {
     }
     ensure!(session.state != State::Failed, "{}", describe(&session));
     ensure!(session.mode == Mode::Background, "{FOREGROUND}");
+    let stopped = wait_for_stop(root, &session).await?;
+    println!("{}", describe(&stopped));
+    Ok(())
+}
+
+pub(super) async fn stop(root: &Path, expected: &Identity) -> Result<Session> {
+    let session = checked(root, true, Some(expected))
+        .await?
+        .context("No active Serve session. Check Serve status.")?;
+    ensure!(
+        session.identity() == *expected,
+        "Serve changed sessions. Check the current project before retrying."
+    );
+    ensure!(session.mode == Mode::Background, "{FOREGROUND}");
+    ensure!(
+        matches!(
+            session.state,
+            State::Serving | State::Starting | State::Stopping
+        ),
+        "{}",
+        describe(&session)
+    );
+    wait_for_stop(root, &session).await
+}
+
+async fn wait_for_stop(root: &Path, session: &Session) -> Result<Session> {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let record = read::<Record>(root, RECORD)?.context("Cannot confirm Serve shutdown.")?;
         ensure!(
-            record.session.id == session.id,
+            record.session.identity() == session.identity()
+                && record.session.mode == Mode::Background,
             "Serve changed sessions. Check \"rproj serve status\"."
         );
         match record.session.state {
             State::Stopped if !held(root)? => {
-                println!("{}", describe(&record.session));
-                return Ok(());
+                return Ok(record.session);
             }
             State::Failed => bail!("{}", describe(&record.session)),
             _ => {}

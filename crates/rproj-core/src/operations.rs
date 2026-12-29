@@ -169,6 +169,12 @@ impl WorkbenchClient {
         })
     }
 
+    pub fn serve(&self, control: &crate::serve::Control) -> Result<crate::serve::Report> {
+        let payload = serde_json::to_string(control)?;
+        let output = query(&self.worker, &[WORKER_FLAG, "serve-v1", &payload], None)?;
+        serde_json::from_str(&output).context("CLI returned an invalid Serve report.")
+    }
+
     pub fn watch_status(&self) -> Result<WatchStatus> {
         let output = query(&self.worker, &[WORKER_FLAG, "status"], None)?;
         serde_json::from_str(&output).context("CLI returned an invalid Watch status")
@@ -318,7 +324,9 @@ fn query(worker: &Path, args: &[&str], project: Option<&Path>) -> Result<String>
     let stderr = child.stderr.take().context("Missing worker stderr")?;
     let out = std::thread::spawn(move || read_bounded(stdout));
     let err = std::thread::spawn(move || read_bounded(stderr));
-    let deadline = Instant::now() + Duration::from_secs(25);
+    // Serve may spend up to 40 seconds confirming detached startup.
+    let serving = args.get(1) == Some(&"serve-v1");
+    let deadline = Instant::now() + Duration::from_secs(if serving { 50 } else { 25 });
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -326,6 +334,9 @@ fn query(worker: &Path, args: &[&str], project: Option<&Path>) -> Result<String>
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            if serving {
+                bail!("CLI control timed out. Check \"rproj serve status\" before retrying.");
+            }
             bail!("CLI control timed out; inspect Watch status before retrying");
         }
         std::thread::sleep(Duration::from_millis(25));

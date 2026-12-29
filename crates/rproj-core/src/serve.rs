@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     pub project: PathBuf,
     pub port: Option<NonZeroU16>,
@@ -46,7 +46,47 @@ pub struct Session {
     pub state: State,
     pub project: PathBuf,
     pub address: Option<SocketAddrV4>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_port: Option<NonZeroU16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggested_port: Option<NonZeroU16>,
     pub message: String,
+}
+
+/// Desktop actions refer to the displayed owner, even across a project switch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Identity {
+    pub id: String,
+    pub project: PathBuf,
+}
+
+impl Session {
+    pub fn identity(&self) -> Identity {
+        Identity {
+            id: self.id.clone(),
+            project: self.project.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Control {
+    Status,
+    Start {
+        request: Request,
+        previous: Option<Identity>,
+    },
+    Stop {
+        owner: Identity,
+        switch_to: Option<Request>,
+    },
+    Logs(Identity),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Report {
+    Status(Option<Session>),
+    Logs { owner: Identity, text: String },
 }
 
 impl Request {

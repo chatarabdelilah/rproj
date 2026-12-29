@@ -71,6 +71,12 @@ fn dispatch(operation: Operation) -> Result<()> {
         }
         #[cfg(windows)]
         Operation::Build => crate::commands::build::worker(),
+        #[cfg(windows)]
+        Operation::Serve(control) => {
+            let report = crate::commands::serve::worker(control)?;
+            println!("{}", serde_json::to_string(&report)?);
+            Ok(())
+        }
         Operation::Test => crate::commands::test::run(&[]),
         Operation::CreationContext => {
             let text = serde_json::to_string(&creation::context()?)?;
@@ -166,6 +172,8 @@ enum Operation {
     Check,
     #[cfg(windows)]
     Build,
+    #[cfg(windows)]
+    Serve(rproj_core::serve::Control),
     Test,
     CreationContext,
     CreationJob(std::path::PathBuf),
@@ -188,6 +196,14 @@ enum Operation {
 
 fn parse_operation(mut args: impl Iterator<Item = OsString>) -> Result<Operation> {
     let verb = args.next().context("missing workbench operation")?;
+    #[cfg(windows)]
+    if verb == "serve-v1" {
+        let payload = args.next().context("Missing Serve request.")?;
+        ensure!(args.next().is_none(), "Unexpected Serve argument.");
+        return Ok(Operation::Serve(serde_json::from_str(
+            payload.to_str().context("Invalid Serve request.")?,
+        )?));
+    }
     if verb == "test-job"
         || verb == "reviewed-update-job"
         || verb == "creation-job"
