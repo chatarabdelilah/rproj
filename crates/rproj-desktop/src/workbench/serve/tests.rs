@@ -6,14 +6,12 @@ use gpui_kit::AppContext;
 use gpui_kit::test::TestWindowExt;
 
 #[test]
-fn active_file_matches_the_equivalent_verbatim_path() {
-    let path = PathBuf::from(r"C:\Game\default.project.json");
-    let verbatim = PathBuf::from(r"\\?\C:\game\default.project.json");
-    assert!(super::view::same_project(&path, &verbatim));
-    assert!(!super::view::same_project(
-        &path,
-        &path.with_file_name("other.project.json")
-    ));
+fn delayed_file_matches_do_not_disable_another_projects_controls() {
+    let mut panel = Panel::default();
+    let query = panel.alias_query;
+    panel.change_project();
+    panel.accept_aliases(query, vec!["default.project.json".into()]);
+    assert!(panel.aliases.is_empty());
 }
 
 #[gpui_kit::test]
@@ -98,7 +96,7 @@ fn foreground_and_unverified_owners_never_switch() {
 
 #[gpui_kit::test]
 fn stale_polls_and_failed_switches_cannot_replace_the_displayed_session(cx: &mut TestAppContext) {
-    let (_project, _, view) = super::super::ui_tests::fixture(cx);
+    let (_project, handle, view) = super::super::ui_tests::fixture(cx);
     cx.update(|cx| {
         view.update(cx, |this, cx| {
             this.section = Section::Overview;
@@ -113,12 +111,24 @@ fn stale_polls_and_failed_switches_cannot_replace_the_displayed_session(cx: &mut
             assert_eq!(this.serve.session.as_ref(), Some(&first));
             this.receive_serve(stop, Ok(Report::Status(Some(other))), cx);
             assert!(this.operations.expanded && !this.serve.can_start());
+            assert!(
+                this.activity
+                    .displayed()
+                    .any(|line| line.contains("Game A") && line.contains("Game B"))
+            );
             assert_eq!(this.serve.session.as_ref(), Some(&first));
             let current = session("three", State::Serving);
             let poll = this.serve.begin(Control::Status).unwrap();
             this.receive_serve(poll, Ok(Report::Status(Some(current.clone()))), cx);
             assert!(this.serve.begin(Control::Logs(first.identity())).is_none());
             assert!(this.serve.begin(switch(first.identity())).is_none());
+        })
+    });
+    cx.update_window(handle, |_, window, cx| {
+        view.update(cx, |this, cx| {
+            this.filter
+                .update(cx, |input, cx| input.set_value("unrelated", window, cx));
+            let current = session("three", State::Serving);
             let stop = this.serve.begin(switch(current.identity())).unwrap();
             this.worker_uncertain = true;
             this.receive_serve(
@@ -129,10 +139,16 @@ fn stale_polls_and_failed_switches_cannot_replace_the_displayed_session(cx: &mut
             assert!(
                 this.activity
                     .displayed()
-                    .any(|line| line.contains("Cannot start Serve"))
+                    .any(|line| line.contains("Game B") && line.contains("Cannot start Serve"))
             );
             assert!(this.serve.pending.is_none());
         })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let this = view.read(cx);
+        assert!(this.filter.read(cx).value().is_empty());
     });
 }
 

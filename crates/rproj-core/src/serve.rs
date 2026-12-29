@@ -125,6 +125,12 @@ impl Request {
     }
 }
 
+/// Use the filesystem's case and alias rules for saved project choices.
+/// May open both paths, so call this away from the UI thread.
+pub fn same_project(left: &Path, right: &Path) -> bool {
+    left == right || same_file::is_same_file(left, right).unwrap_or(false)
+}
+
 /// Both paths must already have existing components and aliases resolved on Windows.
 pub fn synced(output: &Path, source: &Path) -> bool {
     Path::new(&output.to_string_lossy().to_lowercase())
@@ -234,6 +240,24 @@ pub fn check_operation(mounts: &[PathBuf], operation: Operation<'_>) -> Result<(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn project_selection_uses_the_filesystems_case_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("MainΣ.project.json");
+        std::fs::File::create_new(&path).unwrap();
+        assert!(same_project(&path, &path.canonicalize().unwrap()));
+        for name in ["mainΣ.project.json", "Mainσ.project.json"] {
+            let other = dir.path().join(name);
+            match std::fs::File::create_new(&other) {
+                Ok(_) => assert!(!same_project(&path, &other)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    assert!(same_project(&path, &other));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
 
     #[test]
     fn effective_endpoint_uses_only_the_session_override_or_saved_port() {

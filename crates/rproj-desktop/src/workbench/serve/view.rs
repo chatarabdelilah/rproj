@@ -9,10 +9,6 @@ use gpui_kit::prelude::FluentBuilder;
 use rproj_core::build::PROJECT_FILE;
 use std::num::NonZeroU16;
 
-pub(super) fn same_project(a: &Path, b: &Path) -> bool {
-    overview::display_path(a).eq_ignore_ascii_case(&overview::display_path(b))
-}
-
 impl Workbench {
     pub(in super::super) fn serve_button(
         &self,
@@ -26,12 +22,7 @@ impl Workbench {
         let original = previous.clone();
         let files = self.serve.files.clone();
         let default = self.project.as_ref().map(|root| root.join(PROJECT_FILE));
-        let active = self
-            .serve
-            .session
-            .as_ref()
-            .filter(|s| s.state == State::Serving)
-            .map(|s| s.project.clone());
+        let active = self.serve.aliases.clone();
         DropdownButton::new("rojo-serve")
             .flex_1()
             .with_size(height)
@@ -40,12 +31,7 @@ impl Workbench {
                 Button::new("serve-default")
                     .flex_1()
                     .h(height)
-                    .disabled(
-                        active
-                            .as_ref()
-                            .zip(default.as_ref())
-                            .is_some_and(|(a, b)| same_project(a, b)),
-                    )
+                    .disabled(default.as_ref().is_some_and(|path| active.contains(path)))
                     .accessibility_label("Serve")
                     .when(!compact, |b| {
                         b.child(Icon::new(gpui_kit::assets::IconName::Server).small())
@@ -71,7 +57,7 @@ impl Workbench {
                         .into_owned();
                     menu = menu.item(
                         PopupMenuItem::new(name)
-                            .disabled(active.as_ref().is_some_and(|a| same_project(a, file)))
+                            .disabled(active.contains(file))
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |this, cx| {
                                     this.choose_serve(
@@ -166,7 +152,7 @@ impl Workbench {
             .as_ref()
             .filter(|s| s.state == State::Serving)
         {
-            if same_project(&active.project, &request.project) {
+            if active.project == request.project || self.serve.aliases.contains(&request.project) {
                 return;
             }
             let from = active.identity();
@@ -186,7 +172,7 @@ impl Workbench {
                             if this.serve.revision == revision && this.section == Section::Overview
                                 && this.serve.owner().as_ref() == Some(&from) && this.serve.can_start()
                                 && this.serve.session.as_ref().is_some_and(|s| s.state == State::Serving) {
-                                this.send_serve(Control::Stop { owner: from.clone(), switch_to: Some(request.clone()) });
+                                this.send_serve(Control::Stop { owner: from.clone(), switch_to: Some(request.clone()) }, cx);
                             } else {
                                 this.serve_activity(Some(&from.project), "Serve changed. Check the current server and choose the project again.", true, cx);
                             }
@@ -196,7 +182,7 @@ impl Workbench {
                     })
             });
         } else {
-            self.send_serve(Control::Start { request, previous });
+            self.send_serve(Control::Start { request, previous }, cx);
             cx.notify();
         }
     }
@@ -303,10 +289,13 @@ impl Workbench {
                     .accessibility_label("Stop Serve")
                     .disabled(disabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send_serve(Control::Stop {
-                            owner: stop.clone(),
-                            switch_to: None,
-                        });
+                        this.send_serve(
+                            Control::Stop {
+                                owner: stop.clone(),
+                                switch_to: None,
+                            },
+                            cx,
+                        );
                         cx.notify();
                     })),
             );
@@ -350,7 +339,7 @@ impl Workbench {
                     .label("View logs")
                     .disabled(disabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.send_serve(Control::Logs(owner.clone()));
+                        this.send_serve(Control::Logs(owner.clone()), cx);
                         cx.notify();
                     })),
             );
@@ -384,7 +373,7 @@ impl Workbench {
         };
         let queued = recovery.current(&self.serve)
             && (recovery.switch_to.is_none() || self.section == Section::Overview)
-            && self.send_serve(control);
+            && self.send_serve(control, cx);
         if !queued {
             self.serve_activity(
                 Some(recovery.project()),

@@ -144,6 +144,15 @@ fn foreground() {
                 return crate::workbench::run_check(&std::env::current_dir()?);
             }
             if args.first().is_some_and(|verb| verb == "serve-v1") {
+                let _reservation = if let Some(output) = std::env::var_os("RPROJ_TEST_SERVE_BUILD")
+                {
+                    Some(build_guard(
+                        &paths::resolved(Path::new(&output))?,
+                        &rproj_core::build::Control::default(),
+                    )?)
+                } else {
+                    None
+                };
                 let report = super::worker(serde_json::from_str(&args[1])?)?;
                 println!("{}", serde_json::to_string(&report)?);
                 return Ok(());
@@ -536,6 +545,22 @@ fn background() {
             port,
         }),
     };
+    failure(
+        desktop(switch(None)).env("RPROJ_TEST_SERVE_BUILD", f.root.join("lobby/Game.rbxl")),
+        "Wait for Build",
+    );
+    assert_eq!(query(), replacement);
+    failure(
+        &mut desktop(Control::Stop {
+            owner: replacement.identity(),
+            switch_to: Some(Request {
+                project: replacement.project.clone(),
+                port: None,
+            }),
+        }),
+        "already serving",
+    );
+    assert_eq!(query(), replacement);
     let Report::SwitchBusy {
         owner,
         request,

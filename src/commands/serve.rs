@@ -56,8 +56,14 @@ pub(crate) fn worker(control: Control) -> Result<Report> {
                 );
                 // Validate before interrupting the old owner. The new owner
                 // repeats inspection under its gate and checks the freed port.
+                let folder = request
+                    .project
+                    .parent()
+                    .context("Choose a saved Rojo project file.")?;
+                let gate = compatibility::Gate::start(folder)?;
                 let target = inspect(&request)
                     .context("Cannot switch Serve. Check the selected file and retry.")?;
+                drop(gate.check(&target.mounts)?);
                 let current = runtime
                     .block_on(session::current(root, false))?
                     .filter(|s| {
@@ -68,6 +74,10 @@ pub(crate) fn worker(control: Control) -> Result<Report> {
                     .context(
                         "Cannot verify the original server. Check Serve status before switching.",
                     )?;
+                ensure!(
+                    !rproj_core::serve::same_project(&current.project, &request.project),
+                    "This Rojo project is already serving."
+                );
                 let address = target.status.address;
                 if current.address != Some(address)
                     && let Err(error) = available(address, Some(&request.project), true)

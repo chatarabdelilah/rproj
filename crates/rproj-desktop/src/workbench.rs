@@ -315,6 +315,7 @@ enum Event {
     Status(Result<WatchStatus, String>),
     Serve(u64, Result<rproj_core::serve::Report, String>),
     ServeFiles(u64, Vec<PathBuf>),
+    ServeAliases(u64, Vec<PathBuf>),
     Progress(u64, OperationEvent),
     Unconfirmed(u64),
     RevealFailed(u64, PathBuf, String),
@@ -1161,8 +1162,10 @@ impl Workbench {
                 Event::ServeFiles(id, files) => {
                     if id == self.generation {
                         self.serve.files = files;
+                        self.refresh_serve_aliases();
                     }
                 }
+                Event::ServeAliases(id, files) => self.serve.accept_aliases(id, files),
                 Event::Status(status) => {
                     self.querying_status = false;
                     if self

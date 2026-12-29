@@ -10,6 +10,8 @@ mod view;
 #[derive(Default)]
 pub(super) struct Panel {
     pub(super) files: Vec<PathBuf>,
+    aliases: Vec<PathBuf>,
+    alias_query: u64,
     session: Option<Session>,
     checked: bool,
     problem: Option<String>,
@@ -71,12 +73,25 @@ pub(super) fn projects(root: &Path) -> Vec<PathBuf> {
 }
 
 impl Panel {
+    fn invalidate_aliases(&mut self) {
+        self.aliases.clear();
+        self.alias_query = self.alias_query.wrapping_add(1);
+    }
+
+    pub(super) fn accept_aliases(&mut self, id: u64, files: Vec<PathBuf>) {
+        if self.alias_query == id {
+            self.aliases = files;
+        }
+    }
+
     pub(super) fn change_project(&mut self) {
+        self.invalidate_aliases();
         self.files.clear();
         self.revision = self.revision.wrapping_add(1);
     }
 
     pub(super) fn disconnect(&mut self) {
+        self.invalidate_aliases();
         self.pending = None;
         self.checked = false;
         self.session = None;
@@ -183,27 +198,52 @@ impl Pending {
 }
 
 impl Workbench {
+    pub(super) fn refresh_serve_aliases(&mut self) {
+        self.serve.invalidate_aliases();
+        let Some(active) = self
+            .serve
+            .session
+            .as_ref()
+            .filter(|s| s.state == State::Serving)
+        else {
+            return;
+        };
+        let Some(root) = &self.project else { return };
+        let id = self.serve.alias_query;
+        let mut files = self.serve.files.clone();
+        let default = root.join(rproj_core::build::PROJECT_FILE);
+        if !files.contains(&default) {
+            files.push(default);
+        }
+        let project = active.project.clone();
+        let sender = self.sender.clone();
+        std::thread::spawn(move || {
+            files.retain(|file| rproj_core::serve::same_project(&project, file));
+            let _ = sender.send(Event::ServeAliases(id, files));
+        });
+    }
+
     pub(super) fn poll_serve(&mut self) {
         if cfg!(windows) {
-            self.send_serve(Control::Status);
+            self.queue_serve(Control::Status);
         }
     }
 
-    fn send_serve(&mut self, control: Control) -> bool {
+    fn send_serve(&mut self, control: Control, cx: &mut Context<Self>) -> bool {
         if self.teardown_uncertain()
-            && matches!(
-                control,
-                Control::Start { .. }
-                    | Control::Stop {
-                        switch_to: Some(_),
-                        ..
-                    }
-            )
+            && let (Control::Start { request, .. }
+            | Control::Stop {
+                switch_to: Some(request),
+                ..
+            }) = &control
         {
-            self.operations.expanded = true;
-            self.activity.append_untagged("Cannot start Serve. Check Activity and confirm earlier processes have stopped before reopening Desktop.");
+            self.serve_activity(Some(&request.project), "Cannot start Serve. Confirm earlier processes have stopped before reopening Desktop.", true, cx);
             return false;
         }
+        self.queue_serve(control)
+    }
+
+    fn queue_serve(&mut self, control: Control) -> bool {
         let Some(client) = self.client.clone() else {
             return false;
         };
@@ -277,9 +317,21 @@ impl Workbench {
                 let message = other
                     .err()
                     .unwrap_or_else(|| "The worker returned a different Serve session.".into());
-                let message = format!("{message}\nCheck \"rproj serve status\" before retrying.");
+                let mut message =
+                    format!("{message}\nCheck \"rproj serve status\" before retrying.");
                 let project = match &pending.control {
                     Control::Status => None,
+                    Control::Stop {
+                        owner,
+                        switch_to: Some(request),
+                    } => {
+                        message = format!(
+                            "Cannot switch Serve from \"{}\" to \"{}\".\n{message}",
+                            overview::display_path(&owner.project),
+                            overview::display_path(&request.project)
+                        );
+                        Some(request.project.as_path())
+                    }
                     Control::Logs(owner) | Control::Stop { owner, .. } => {
                         Some(owner.project.as_path())
                     }
@@ -336,6 +388,7 @@ impl Workbench {
         self.serve.checked = true;
         if self.serve.session != session {
             self.serve.session = session.clone();
+            self.refresh_serve_aliases();
             if let Some(s) = &session {
                 let state = match s.state {
                     State::Serving => Some("Serving"),
@@ -375,10 +428,13 @@ impl Workbench {
             // Only a matching Stop report can carry a continuation. Leaving the
             // selected project while Stop was pending cancels the second step.
             if pending.revision == self.serve.revision && self.section == Section::Overview {
-                self.send_serve(Control::Start {
-                    request,
-                    previous: self.serve.owner(),
-                });
+                self.send_serve(
+                    Control::Start {
+                        request,
+                        previous: self.serve.owner(),
+                    },
+                    cx,
+                );
             } else {
                 self.serve_activity(
                     Some(&request.project),
