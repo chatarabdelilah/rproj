@@ -118,6 +118,42 @@ uses the creation time after the move because NTFS can reuse a timestamp. A fail
 record write leaves the saved place available with a warning. See the
 [Windows acceptance record](rojo-build-acceptance.md).
 
+### Rojo Serve
+
+On Windows, [Serve](../README.md#serve-a-project-in-studio) shares
+[requests, status and conflict rules](../crates/rproj-core/src/serve.rs).
+[Overview](../crates/rproj-desktop/src/workbench/serve.rs) polls the matching
+CLI worker off the UI thread. The [executor](../src/commands/serve.rs) runs
+external Rojo from the selected saved project's directory. It checks sources
+and package presence without installation. A session port overrides `servePort`
+and the default `34872`. Binding always uses `127.0.0.1`.
+
+The foreground CLI or [detached owner](../src/commands/serve/background.rs)
+holds the same per-user owner lock. Serve has its own local data directory,
+authenticated named pipe, session record and
+[bounded output](../src/commands/serve/output.rs). The Windows job owns the
+launched process tree. The [listener check](../src/commands/serve/listener.rs)
+matches the loopback socket to that tree using system `netstat`, process creation
+times and live handles. If a launcher's ancestry cannot be verified, retry with
+Rojo directly on `PATH`. **Serving** confirms this listener. Studio verifies
+its own connection.
+
+[Control requests](../src/commands/serve/session.rs) verify the live owner.
+A cached process ID or busy port cannot authorize Stop. Desktop validates a
+switch target before Stop and waits for the matching shutdown result before
+starting it. A changed project or stale reply cancels the continuation.
+Activity summarizes transitions. The latest background attempt retains up to
+64 KiB of tool output plus session details. A new attempt replaces access to the
+previous tail. Foreground output stays in its terminal.
+
+[Reservations](../src/commands/serve/compatibility.rs) coordinate Serve startup,
+Build destinations and project preparation across processes. Build checks the
+selected Serve mounts before writing and again before saving. Checks use the
+initial mapping and inspect the saved documents, including nested projects.
+An observer checks for edits every 100 ms and retains previously observed paths
+through malformed saves. A transient mapping between observations can escape
+detection. See [Windows acceptance](rojo-serve-acceptance.md).
+
 ### Watch, checks, and tests
 
 Foreground `rproj watch` restores dependencies and runs Rojo's sourcemap
@@ -126,6 +162,12 @@ continue after the CLI or desktop closes. Its supervisor owns the process
 tree. The CLI exposes Start, Status, Logs, and Stop. The desktop can request
 an explicit switch to another project. See [foreground Watch](../src/commands/watch.rs)
 and [the background supervisor](../src/background_watch).
+
+While Serve is active, Watch and Test reuse prepared inputs for that project.
+If they need dependency restoration or a Jest configuration refresh, the user
+must stop Serve first. Configuration and dependency writes also require stopping
+Serve. Check can run independently. Watch and Serve have separate owners, control
+channels and logs.
 
 Default TestEZ returns a nonzero result with Roblox Studio and TestEZ
 Companion guidance. In a TestEZ-configured project, explicit arguments such

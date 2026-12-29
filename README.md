@@ -132,6 +132,9 @@ Use `rproj info` to browse the complete current catalog and `rproj info <key>` t
 | `rproj watch` | Restore dependencies and start the Rojo development loop |
 | `rproj watch start` | Start persistent background sourcemap Watch on Windows |
 | `rproj watch status / logs / stop` | Inspect or stop the single background Watch from any directory |
+| `rproj serve` | [Serve a saved Rojo project](#serve-a-project-in-studio) in the foreground on Windows (unreleased) |
+| `rproj serve start` | Start the same background server as Desktop on Windows (unreleased) |
+| `rproj serve status / logs / stop` | Inspect Serve, read recent background output or stop background Serve on Windows (unreleased) |
 | `rproj build` | [Build a Roblox place](#build-a-place) with Rojo on Windows (unreleased) |
 | `rproj test [args]` | Run configured Jest tests, get Studio guidance for default TestEZ, or pass explicit arguments to Lute |
 | `rproj copy` | Copy source files with path headers |
@@ -168,6 +171,100 @@ before project creation; ordinary Upgrade does not generate binary asset files.
 `rproj app [path]` opens `rproj-desktop.exe` beside the CLI. Keep the two executables together.
 
 On Windows, `rproj watch start` runs that sourcemap Watch in the background after rproj closes. Only one project can run in the background per user. Use `rproj watch status`, `rproj watch logs`, and `rproj watch stop` from any directory. Stop finishes the active recovery command before skipping later work. During watching it terminates the owned process tree. Startup is manual; Watch does not restart after logout/reboot or failure. It does not run Rojo Serve.
+
+### Serve a Project in Studio
+
+**Windows Source Builds**
+
+Use the [matching binaries built from source](#desktop-development-windows).
+The published `0.29.1` alpha predates Serve. The CLI-only build also supports
+Serve on Windows. Use a trusted project, external Rojo on `PATH` and the Rojo
+plugin in Roblox Studio. VS Code is optional.
+
+1. **Start** → Save your files. In Desktop, open **Overview → Serve** to use
+   `default.project.json`. Use the arrow beside **Serve** to select another saved
+   `*.project.json` or **Choose file…**. Use `Tab` and `Enter` for keyboard access.
+2. **Connect** → Check the file and endpoint beside **Serving**. Choose
+   **Copy address** or **How to connect**. Open the intended place in Studio, open the
+   Rojo plugin, match the address and port and select **Connect**. Review the
+   proposed changes before accepting them.
+3. **Verify** → **Serving** confirms that the Rojo process rproj started is
+   listening. The plugin confirms the Studio connection. Save a small change
+   under a synced path and check it in the intended place.
+
+**Direct Commands**
+
+Run the source-built CLI from the project folder. Use `rproj serve` to stream
+Rojo output in this terminal. Press `Ctrl+C` here to stop it. For a background
+session with a custom project and a temporary port, use PowerShell...
+
+```powershell
+rproj serve start --project "Lobby Room.project.json" --port 34873
+rproj serve status
+rproj serve logs
+rproj serve stop
+```
+
+Both start modes accept `--project` and `--port`. The defaults are the current
+folder's `default.project.json` and the selected file's `servePort`, falling back
+to `34872`. A session port from `1` through `65535` takes precedence. Serve passes
+`--address 127.0.0.1`, reports any override of `serveAddress` and leaves the file
+unchanged. Keep Rojo on loopback. It has no authentication.
+
+**Ownership & Switching**
+
+Desktop and the CLI share one rproj Serve session per Windows user. Use
+`rproj serve status` from any folder to see the file, mode and endpoint.
+Only the original terminal can stop foreground Serve. Background Serve started
+from Desktop or `rproj serve start` survives closing either window. Reopen
+Desktop to manage the same background server. Opening a different project
+leaves it running. Starting the new project offers **Cancel** or
+**Stop and switch**. rproj waits for confirmed shutdown before starting the next server.
+In the CLI, run `rproj serve stop` first.
+
+Servers started directly or by the VS Code extension stay under their own
+controls. Choose a different port to run alongside them. Check which server
+the Studio plugin is using before accepting changes.
+
+**Working While Serving**
+
+| Action | For the project being served |
+| --- | --- |
+| Watch | Wait for preparation to finish. A running sourcemap Watch can stay active. Stopping either leaves the other running. Stop Serve first if Watch needs to restore dependencies. |
+| Build | Build uses the saved default project. Write outside all synced paths, including those in a custom Serve project. Use `rproj build -o ../artifacts/Game.rbxl` if needed. |
+| Check | Run **Check** or `lute run check` with the project's quality script. |
+| Test | Run prepared tests. Stop Serve first for dependency restoration or a required Jest configuration refresh. |
+| Configure, Upgrade & dependencies | Stop Serve before changing tools, configuration or packages. |
+
+Unrelated projects remain available. A shared synced folder still counts when
+checking for conflicts. Stop Serve before changing mappings in quick succession.
+Rojo can retain an earlier mapping after an invalid save, and rproj can miss a
+short-lived mapping between checks.
+
+**Recovery**
+
+- **Missing inputs** → Restore Rojo on `PATH`, the reported source or the named
+  package separately. Serve leaves dependencies and tool pins alone. Save and retry.
+- **Busy port** → Choose **Retry** or **Use another port** in Desktop. Accept the
+  suggestion or enter a port. If it becomes busy, choose again. The CLI exits
+  nonzero without prompting. Its PowerShell retry preserves the mode and project.
+  A fresh start uses the saved settings again.
+- **Serve failed** → Activity expands on errors and stays collapsed during
+  routine starts and stops if you closed it. Choose **View logs** or run
+  `rproj serve logs` before retrying. Both show recent output for the latest
+  background attempt. Check for private paths before sharing it. Fix the cause
+  and choose **Retry** or run the command again. Foreground errors stay in the
+  original terminal.
+- **Cannot confirm startup or Stop** → Recheck `rproj serve status`. If detachment
+  is blocked, start from a normal Windows terminal. If a nested launcher exits
+  before rproj can verify ownership, put Rojo itself on `PATH`. If the owner is
+  unresponsive, wait for verification before retrying. Never kill a process
+  based on a port or an old process ID.
+- **Sign-out or reboot** → Start Serve manually and reconnect the plugin.
+  Desktop does not automatically restart Serve after failure or sign-in.
+
+See the [Windows acceptance record](docs/rojo-serve-acceptance.md) for the
+tested versions and outstanding Studio and Windows session checks.
 
 ### Build a Place
 
@@ -253,11 +350,11 @@ arrow keys to scroll through long lines or move between rows. Use `Page Up` and
 Press `Esc` in the output to collapse Activity and return focus to its button.
 
 **Overview** shows project counts, diagnostics and configuration files. Run Check,
-Test, Watch or Build only for projects you trust. Open **Project actions** (the three dots)
-to edit packages and capabilities, review upgrades or copy source. Returning Home
-keeps Watch with its original project. Stop Watch before changing that project's
-composition or configuration and before Machine Setup. Use `rproj watch` for
-foreground Watch in a terminal.
+Test, Watch, Serve or Build only for projects you trust. Open **Project actions**
+(the three dots) to edit packages and capabilities, review upgrades or copy source.
+Returning Home keeps Watch and Serve with their original projects. Stop each one
+that owns the project before changing its composition or configuration. Stop Watch
+before Machine Setup. Use `rproj watch` for foreground Watch in a terminal.
 
 Background states are Preparing, Watching, Stopping, Stopped, Failed, and Unresponsive. Start acknowledges Preparing; Watching requires successful recovery, initial sourcemap generation, and a spawned watcher. If the launcher prohibits process detachment, start from a normal Windows terminal. Unresponsive ownership blocks a replacement; rproj never kills a process using a cached PID. Watch logs retain two files of at most 1 MiB each under the user's local rproj data directory. Review tool output and local paths before sharing logs.
 
@@ -354,7 +451,8 @@ Required source mounts and the DataModel root are protected. Rojo validates the 
 
 - rproj asks before optional machine-level installation and project generation.
 - The project directory is created only after the final creation confirmation. Cancelling project choices leaves no project directory; if another process creates the destination while you answer, creation refuses to reuse it.
-- Use `--verbose` for underlying commands and captured output. Build streams Rojo output by default.
+- Use `--verbose` for underlying commands and captured output. Build and foreground
+  Serve stream Rojo output by default.
 - Existing user-owned configuration is preserved where a command supports merging. Unreadable configuration is refused rather than replaced.
 - The current implementation targets Windows. Cross-platform support is not claimed.
 - rproj is a development orchestrator, not a package registry, build system, game framework, or Roblox Studio replacement.
