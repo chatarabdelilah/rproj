@@ -295,7 +295,7 @@ impl Workbench {
                         .child("1. Open the intended place in Roblox Studio.")
                         .child("2. Open the Rojo plugin.")
                         .child(format!("3. Check the address and port match {address}, then select Connect."))
-                        .child("The Rojo plugin confirms the connection.")
+                        .child("Serving means Rojo is listening locally. Confirm the connection in the plugin, then save a source edit and check it in Studio.")
                     });
                 }));
             if !s.message.is_empty() {
@@ -475,10 +475,11 @@ impl Workbench {
                 });
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog.title("Recent Serve logs").child(
-                        Textarea::new(&logs)
-                            .readonly(true)
-                            .aria_label("Recent background Serve output")
-                            .h(px(240.)),
+                        div().id("serve-log-output").test_support().child(
+                            Textarea::new(&logs)
+                                .readonly(true)
+                                .aria_label("Recent background Serve output"),
+                        ),
                     )
                 });
             });
