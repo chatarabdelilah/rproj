@@ -298,6 +298,11 @@ impl Workbench {
                     );
                 } else if !self.can_manage_packages() {
                     row = row.child("Open an rproj Wally project to install packages.");
+                } else if guide.is_some_and(|spec| rproj_core::creation::capability_owned(spec.key))
+                {
+                    row = row
+                        .child("This package is managed by a project capability.")
+                        .child(self.composition_entry(cx));
                 } else {
                     row = row.child(div().h_flex().flex_wrap().gap_2().children(
                         versions.into_iter().map(|version| {
@@ -406,6 +411,36 @@ mod tests {
                     .focus_handle(cx)
                     .is_focused(w)
             );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn undeclared_jest_opens_the_capability_route(cx: &mut TestAppContext) {
+        let (root, handle, view) = fixture(cx);
+        std::fs::write(
+            root.path().join("rproj.toml"),
+            "package_workflow='wally'\npackages=[]\n",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("wally.toml"),
+            "[package]\nname='example/game'\nversion='0.1.0'\nrealm='shared'\nregistry='https://github.com/UpliftGames/wally-index'\n[dependencies]\n").unwrap();
+        let snapshot = rproj_core::inspect(root.path()).unwrap();
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.snapshot = Some(snapshot);
+                this.show_catalog(None, w, cx);
+                this.library.registry.result = Some(Ok(vec![Package {
+                    name: "roblox/jest".into(),
+                    description: "Test runner".into(),
+                    versions: vec!["3.20.1".parse().unwrap()],
+                }]));
+            });
+            w.render_frame(cx);
+            w.click("wally-result-roblox/jest", cx);
+            w.render_frame(cx);
+            assert!(w.find("edit-composition").visible());
+            assert!(w.try_find("wally-install-3.20.1").is_none());
         })
         .unwrap();
     }

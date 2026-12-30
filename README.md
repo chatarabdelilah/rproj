@@ -374,6 +374,9 @@ Searching does not install packages.
 To add a package in an existing rproj Wally project, open **Dependencies**,
 choose **Add package** and search Wally. Expand the full package name and
 choose **Install** beside a stable version. Check the alias and placement.
+New installs reserve bundled aliases for their matching packages, ignoring
+letter case. Use a distinct alias for a fork. Existing fork pins keep their
+aliases. For test packages such as Jest, choose **Edit packages & capabilities**.
 Development packages require an existing compatible `DevPackages` mount.
 Check which clients can access that mount before continuing.
 

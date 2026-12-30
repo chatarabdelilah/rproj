@@ -40,7 +40,10 @@ Destination         Packages/
 Without a compatible project, explain how to open one. For an existing declaration,
 offer **Manage dependency**. Suggest the catalog alias or a valid name derived from
 the registry entry. Reject invalid aliases, Windows path conflicts and collisions
-across realms. Validate placement for the selected release. Require an existing
+across realms. Reserve catalog aliases case-insensitively for their matching
+package identities on new installations. Preserve existing forks. Route packages
+owned by capabilities to the grouped editor. Validate placement for the
+selected release. Require an existing
 compatible mount for development packages. Never expose a development folder to
 clients by adding a mount during installation.
 

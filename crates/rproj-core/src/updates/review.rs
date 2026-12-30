@@ -81,6 +81,21 @@ impl Selection {
                 "Choose a valid dependency realm."
             );
             crate::creation::validate_name(alias).map_err(anyhow::Error::msg)?;
+            // Only new declarations reserve catalog aliases. Existing forks
+            // retain their names through updates and grouped edits.
+            for spec in crate::catalog::wally_packages::PACKAGES {
+                let Some((source, _)) = spec.source.split_once('@') else {
+                    continue;
+                };
+                ensure!(
+                    !spec.alias().eq_ignore_ascii_case(alias) || name == source,
+                    "{alias} is reserved for {source}. Choose another module alias."
+                );
+                ensure!(
+                    name != source || !crate::creation::capability_owned(spec.key),
+                    "Manage {name} through Edit packages & capabilities."
+                );
+            }
             ensure!(
                 alias.len() <= 128
                     && !alias.eq_ignore_ascii_case("_Index")
