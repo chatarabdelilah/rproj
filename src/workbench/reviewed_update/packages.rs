@@ -212,6 +212,18 @@ impl PackageStage {
         } else {
             BTreeMap::new()
         };
+        for path in source.keys() {
+            let mounted = path.to_string_lossy().replace('\\', "/");
+            for name in ["wally.toml", "wally.lock", "sourcemap.json"]
+                .into_iter()
+                .chain(edits.keys().map(String::as_str))
+            {
+                ensure!(
+                    name == "default.project.json" || !mounted.eq_ignore_ascii_case(name),
+                    "Rojo mounts {name} as source. Resolve this overlap before changing packages."
+                );
+            }
+        }
         let install = |name: &str, decl: &str, lock: &str| -> Result<PathBuf> {
             let dir = folder.path().join(name);
             fs::create_dir(&dir)?;

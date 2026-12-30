@@ -74,9 +74,9 @@ def prove(root, binary, target):
         config.write_text('mode = "expert"\npackage_workflow = "wally"\npackages = [] # saved\n')
         inactive = project / 'jest.project.json'
         inactive.write_bytes(b'{"tree":{}}\n')
-        addition = {'intent': 'Install', 'project': observed['project'], 'version': '4.0.0',
-                    'local': {**entry['local'], 'package': 'evaera/promise', 'alias': 'Async',
-                              'requirement': '=4.0.0', 'locked': None, 'declaration': '',
+        addition = {'intent': 'Install', 'project': observed['project'], 'version': '0.11.0',
+                    'local': {**entry['local'], 'package': 'littensy/charm', 'alias': 'Async',
+                              'requirement': '=0.11.0', 'locked': None, 'declaration': '',
                               'presence': 'missing', 'resolution': 'unlocked'}}
         section, directory = 'dependencies', 'Packages'
         if target == 'install':
@@ -119,16 +119,16 @@ def prove(root, binary, target):
             raise RuntimeError('Package installation did not finish')
         manifest = tomllib.loads(record.read_text())
         declarations = manifest[section]
-        expected = {'Async': 'evaera/promise@=4.0.0'}
+        expected = {'Async': 'littensy/charm@=0.11.0'}
         if target == 'install':
             expected['Signals'] = 'sleitnick/signal@=1.5.0'
         if target != 'first' and manifest['dependencies']['Signals'] != 'sleitnick/signal@=1.5.0':
             raise RuntimeError('Another direct dependency changed')
         if (declarations != expected
                 or inactive.read_bytes() != b'{"tree":{}}\n'
-                or tomllib.loads(config.read_text())['packages'] != ['promise']
+                or tomllib.loads(config.read_text())['packages'] != ['charm']
                 or '# saved' not in config.read_text() or '# concurrent save' not in config.read_text()
-                or not any((project / directory).glob('Async.lu*'))):
+                or not any(b'export type' in p.read_bytes() for p in (project / directory).glob('Async.lu*'))):
             raise RuntimeError('Unexpected install effects')
         print('Verified exact installation, custom alias, recorded choice and stale review refusal.')
         return

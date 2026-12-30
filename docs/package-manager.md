@@ -139,7 +139,7 @@ alias matched the review.
 The [worker proof](../scripts/prove-reviewed-update-worker.py) used Wally
 `0.3.2`, Rojo `7.7.0` and wally-package-types `1.6.2` on Windows. The
 `install`, `first`, `server` and `dev` cases exercised custom alias `Async`,
-an existing unrelated pin, first installation without a lock, server placement
+generated type exports for Charm, an existing unrelated pin, first installation without a lock, server placement
 and development placement. The worker refused a missing development mount
 and an intervening edit to `rproj.toml`. These placement checks ran through
 the private worker. Only the shared installation used the native window.

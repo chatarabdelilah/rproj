@@ -89,7 +89,7 @@ fn project_document(input: &str) -> Result<Value> {
     Ok(document)
 }
 
-fn mount(input: &str, realm: &str) -> Result<String> {
+fn mount(input: &str, realm: &str, alias: &str) -> Result<String> {
     let mut document = project_document(input)?;
     let (parent, key, folder) = match realm {
         "dependencies" => ("ReplicatedStorage", "packages", "Packages"),
@@ -114,6 +114,11 @@ fn mount(input: &str, realm: &str) -> Result<String> {
     );
     let existing = service.contains_key(key);
     if let Some(node) = service.get_mut(key) {
+        let children = node.as_object().context("Expected a Rojo mount.")?;
+        ensure!(
+            !children.keys().any(|name| name.eq_ignore_ascii_case(alias) || name.eq_ignore_ascii_case("_Index")),
+            "The {key} mount already defines a child that conflicts with {alias} or _Index."
+        );
         ensure!(
             node.get("$path").and_then(mount_path) == Some(folder),
             "The existing {key} mount conflicts with {folder}."
@@ -227,7 +232,7 @@ pub(super) fn plan(
         let Some(current) = read(key)? else {
             anyhow::bail!("Missing active Rojo project {key}.");
         };
-        let next = mount(&current, realm)?;
+        let next = mount(&current, realm, s.local.alias())?;
         if next != current {
             ensure!(
                 !project.dropped.iter().any(|v| v == key),
@@ -290,26 +295,36 @@ mod tests {
     #[test]
     fn server_mount_is_additive_and_development_is_never_auto_mounted() {
         let optional = "{\r\n\"tree\":{\"ReplicatedStorage\":{\"devPackages\":{\"$path\":{\"optional\":\"DevPackages\"}}}}\n}";
-        assert_eq!(mount(optional, "dev-dependencies").unwrap(), optional);
+        assert_eq!(
+            mount(optional, "dev-dependencies", "Async").unwrap(),
+            optional
+        );
         let input = r#"{"tree":{"$className":"DataModel","ServerScriptService":{"custom":{}}}}"#;
-        assert!(mount(input, "dev-dependencies").is_err());
-        let updated = mount(input, "server-dependencies").unwrap();
+        assert!(mount(input, "dev-dependencies", "Async").is_err());
+        let updated = mount(input, "server-dependencies", "Async").unwrap();
         let tree: Value = serde_json::from_str(&updated).unwrap();
         assert_eq!(
             tree["tree"]["ServerScriptService"]["serverPackages"]["$path"],
             "ServerPackages"
         );
         assert!(tree["tree"]["ServerScriptService"]["custom"].is_object());
-        assert_eq!(mount(&updated, "server-dependencies").unwrap(), updated);
+        assert_eq!(
+            mount(&updated, "server-dependencies", "Async").unwrap(),
+            updated
+        );
+        let mut conflict = tree.clone();
+        conflict["tree"]["ServerScriptService"]["serverPackages"]["async"] = serde_json::json!({});
+        assert!(mount(&conflict.to_string(), "server-dependencies", "Async").is_err());
         let mut duplicate = tree.clone();
         duplicate["tree"]["ReplicatedStorage"] = serde_json::json!({
             "public": {"$path": {"optional": "serverPACKAGES/"}}
         });
-        assert!(mount(&duplicate.to_string(), "server-dependencies").is_err());
+        assert!(mount(&duplicate.to_string(), "server-dependencies", "Async").is_err());
         assert!(
             mount(
                 &updated.replace("ServerPackages", "other"),
-                "server-dependencies"
+                "server-dependencies",
+                "Async"
             )
             .is_err()
         );
