@@ -381,7 +381,7 @@ impl PackageStage {
         );
         for (name, state) in &self.files {
             ensure!(
-                file_state(&project.join(name), false)? == *state,
+                install::input_state(project, name)? == *state,
                 "{name} changed; check for updates again"
             );
         }
@@ -441,6 +441,10 @@ impl PackageStage {
                     fs::read(replay.join(name))?
                 };
                 if self.files[name].content != Some(blake3::hash(&bytes).to_string()) {
+                    ensure!(
+                        install::input_state(project, name)? == self.files[name],
+                        "{name} changed during Apply"
+                    );
                     replace(&project.join(name), &bytes, &self.files[name])?;
                 }
                 ensure!(

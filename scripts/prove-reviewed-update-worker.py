@@ -103,7 +103,14 @@ def prove(root, binary, target):
         if plan['blockers'] or 'Async' in record.read_text():
             raise RuntimeError(f'Unexpected installation review: {plan}')
         config.write_text(config.read_text() + '# concurrent save\n')
-        if job({'Apply': plan}, False)['Failed']['possible_writes']:
+        def snapshot():
+            return {p.relative_to(project): p.read_bytes() if p.is_file() else None
+                    for p in project.rglob('*')}
+
+        before = snapshot()
+        refusal = job({'Apply': plan}, False)['Failed']
+        if (refusal['possible_writes'] or 'Inputs or resolution changed' not in refusal['reason']
+                or snapshot() != before):
             raise RuntimeError('Stale project configuration was accepted')
         plan = job({'Prepare': addition})['Prepared']
         if job({'Apply': plan}) != 'Applied':

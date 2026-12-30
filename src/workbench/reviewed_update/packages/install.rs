@@ -58,8 +58,39 @@ fn record(input: &str, name: &str) -> Result<(String, ProjectGraph)> {
     Ok((output, project))
 }
 
+// A valid JSON document has exactly one unquoted colon per object member.
+// Deserializing into Value collapses duplicate keys, including escaped ones.
+fn project_document(input: &str) -> Result<Value> {
+    let document: Value = serde_json::from_str(input)?;
+    fn members(value: &Value) -> usize {
+        match value {
+            Value::Object(map) => map.len() + map.values().map(members).sum::<usize>(),
+            Value::Array(values) => values.iter().map(members).sum(),
+            _ => 0,
+        }
+    }
+    let mut quoted = false;
+    let mut bytes = input.bytes();
+    let mut fields = 0;
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\\' if quoted => {
+                bytes.next();
+            }
+            b'"' => quoted = !quoted,
+            b':' if !quoted => fields += 1,
+            _ => {}
+        }
+    }
+    ensure!(
+        fields == members(&document),
+        "Duplicate Rojo project keys require manual review."
+    );
+    Ok(document)
+}
+
 fn mount(input: &str, realm: &str) -> Result<String> {
-    let mut document: Value = serde_json::from_str(input)?;
+    let mut document = project_document(input)?;
     let (parent, key, folder) = match realm {
         "dependencies" => ("ReplicatedStorage", "packages", "Packages"),
         "server-dependencies" => ("ServerScriptService", "serverPackages", "ServerPackages"),
@@ -117,6 +148,28 @@ fn mount(input: &str, realm: &str) -> Result<String> {
     Ok(format!("{}\n", serde_json::to_string_pretty(&document)?))
 }
 
+pub(super) fn input_state(project: &Path, key: &str) -> Result<FileState> {
+    if key == CI {
+        for parent in [".github", ".github/workflows"] {
+            if identity(&project.join(parent), true)?.is_none() {
+                return Ok(FileState {
+                    id: None,
+                    content: None,
+                });
+            }
+        }
+    }
+    file_state(&project.join(key), false)
+}
+
+fn matching_newlines(current: &str, rendered: String) -> String {
+    if current.contains("\r\n") {
+        rendered.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        rendered
+    }
+}
+
 pub(super) fn plan(
     s: &Selection,
     config: &toml::Value,
@@ -146,29 +199,33 @@ pub(super) fn plan(
         "Choose a project using the public Wally registry."
     );
     let mut edits = BTreeMap::new();
-    let mut read = |key: &str| -> Result<String> {
+    let mut read = |key: &str| -> Result<Option<String>> {
         let path = s.project.join(key);
-        let state = file_state(&path, false)?;
+        let state = input_state(&s.project, key)?;
+        if state.id.is_none() {
+            files.insert(key.to_owned(), state);
+            return Ok(None);
+        }
         let value = text(&path)?;
         ensure!(
             state.content == Some(blake3::hash(value.as_bytes()).to_string()),
             "{key} changed during review."
         );
         files.insert(key.to_owned(), state);
-        Ok(value)
+        Ok(Some(value))
     };
-    let original = read("rproj.toml")?;
+    let original = read("rproj.toml")?.context("Missing rproj.toml")?;
     let (updated, project) = record(&original, name)?;
     if updated != original {
         review.changes.push(format!("Record {name} in rproj.toml."));
         edits.insert("rproj.toml".into(), updated);
     }
     for key in [ROJO, "jest.project.json"] {
-        if key != ROJO && identity(&s.project.join(key), false)?.is_none() {
+        let Some(current) = read(key)? else {
+            ensure!(key != ROJO, "Missing default.project.json");
             continue;
-        }
-        let current = read(key)?;
-        let next = mount(&current, realm)?;
+        };
+        let next = matching_newlines(&current, mount(&current, realm)?);
         if next != current {
             ensure!(
                 !project.dropped.iter().any(|v| v == key),
@@ -181,13 +238,15 @@ pub(super) fn plan(
         }
     }
     if realm != "dependencies"
-        && identity(&s.project.join(".github"), true)?.is_some()
-        && identity(&s.project.join(".github/workflows"), true)?.is_some()
-        && identity(&s.project.join(CI), false)?.is_some()
         && !project.dropped.iter().any(|key| key == CI)
+        && let Some(current) = read(CI)?
     {
-        let current = read(CI)?;
-        let render = |manifest| crate::catalog::quality_checks::project_ci(&project, manifest);
+        let render = |manifest| {
+            matching_newlines(
+                &current,
+                crate::catalog::quality_checks::project_ci(&project, manifest),
+            )
+        };
         let updated = toml::from_str(updated_manifest)?;
         let next = render(&updated);
         if current == render(config) && current != next {
@@ -207,6 +266,13 @@ pub(super) fn plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_rewrite_rejects_duplicate_members_and_preserves_crlf() {
+        assert!(project_document(r#"{"tree":{"x":{}, "\u0078":{}}}"#).is_err());
+        assert!(project_document(r#"{"tree":{"a:b":[{"x":"x\":y"}]}}"#).is_ok());
+        assert_eq!(matching_newlines("a\r\n", "a\nb\n".into()), "a\r\nb\r\n");
+    }
 
     #[test]
     fn project_record_preserves_comments_and_registry_only_choices() {
