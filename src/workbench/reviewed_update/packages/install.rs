@@ -1,0 +1,247 @@
+use super::*;
+use rproj_core::{
+    catalog::wally_packages,
+    creation::{CompositionDraft, PackageWorkflow, ProjectGraph, capability_owned},
+};
+
+const CI: &str = ".github/workflows/ci.yml";
+const ROJO: &str = "default.project.json";
+
+/// Preserve user comments, unknown keys and formatting outside the array.
+fn record(input: &str, name: &str) -> Result<(String, ProjectGraph)> {
+    let mut project: ProjectGraph = toml::from_str(input)?;
+    ensure!(
+        project.package_workflow == PackageWorkflow::Wally
+            && !project.dropped.iter().any(|key| key == "wally.toml"),
+        "Choose an rproj project with a managed Wally manifest."
+    );
+    CompositionDraft::new(project.clone()).validate()?;
+    let Some(spec) = wally_packages::PACKAGES.iter().find(|p| {
+        p.source
+            .split_once('@')
+            .is_some_and(|(source, _)| source == name)
+    }) else {
+        return Ok((input.to_owned(), project));
+    };
+    ensure!(
+        !capability_owned(spec.key),
+        "Manage this package through Edit Packages & Capabilities."
+    );
+    if project.packages.iter().any(|key| key == spec.key) {
+        return Ok((input.to_owned(), project));
+    }
+    #[derive(serde::Deserialize)]
+    struct Record {
+        packages: Option<toml::Spanned<Vec<String>>>,
+    }
+    let parsed: Record = toml::from_str(input)?;
+    let mut output = input.to_owned();
+    let value = toml::Value::String(spec.key.into()).to_string();
+    if let Some(items) = parsed.packages {
+        let start = items.span().start;
+        ensure!(
+            input[start..].starts_with('['),
+            "Unsupported package list in rproj.toml."
+        );
+        let separator = if items.get_ref().is_empty() { "" } else { ", " };
+        output.insert_str(start + 1, &format!("{value}{separator}"));
+    } else {
+        let newline = if input.contains("\r\n") { "\r\n" } else { "\n" };
+        output.insert_str(0, &format!("packages = [{value}]{newline}"));
+    }
+    project.packages.insert(0, spec.key.into());
+    ensure!(
+        toml::from_str::<ProjectGraph>(&output)? == project,
+        "Cannot preserve the project record."
+    );
+    CompositionDraft::new(project.clone()).validate()?;
+    Ok((output, project))
+}
+
+fn mount(input: &str, realm: &str) -> Result<String> {
+    let mut document: Value = serde_json::from_str(input)?;
+    let (parent, key, folder) = match realm {
+        "dependencies" => ("ReplicatedStorage", "packages", "Packages"),
+        "server-dependencies" => ("ServerScriptService", "serverPackages", "ServerPackages"),
+        "dev-dependencies" => ("ReplicatedStorage", "devPackages", "DevPackages"),
+        _ => anyhow::bail!("Unknown Wally realm."),
+    };
+    let tree = document
+        .get_mut("tree")
+        .and_then(Value::as_object_mut)
+        .context("Expected a Rojo tree.")?;
+    let service = tree
+        .entry(parent)
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .context("Unsupported Rojo service.")?;
+    ensure!(
+        service
+            .get("$className")
+            .is_none_or(|value| value.as_str() == Some(parent)),
+        "Unexpected Rojo class for {parent}."
+    );
+    let existing = service.contains_key(key);
+    if let Some(node) = service.get_mut(key) {
+        ensure!(
+            node.get("$path").and_then(Value::as_str) == Some(folder),
+            "The existing {key} mount conflicts with {folder}."
+        );
+        // Exclude only the verified path, so nested or duplicate mounts
+        // still participate in the safety check before returning the original.
+        node.as_object_mut()
+            .context("Expected a Rojo mount.")?
+            .remove("$path");
+    }
+    let mut paths = BTreeSet::new();
+    mounts(&document, &mut paths)?;
+    ensure!(
+        !paths
+            .iter()
+            .filter_map(|path| path.components().next())
+            .any(|part| part
+                .as_os_str()
+                .to_string_lossy()
+                .trim_end_matches([' ', '.'])
+                .eq_ignore_ascii_case(folder)),
+        "An existing custom mount already refers to {folder}. Review the Rojo layout."
+    );
+    if existing {
+        return Ok(input.into());
+    }
+    ensure!(
+        realm != "dev-dependencies",
+        "Development packages require an existing compatible DevPackages mount."
+    );
+    document["tree"][parent][key] = serde_json::json!({"$path":folder});
+    Ok(format!("{}\n", serde_json::to_string_pretty(&document)?))
+}
+
+pub(super) fn plan(
+    s: &Selection,
+    config: &toml::Value,
+    updated_manifest: &str,
+    files: &mut BTreeMap<String, FileState>,
+    review: &mut Plan,
+) -> Result<BTreeMap<String, String>> {
+    let Local::Package {
+        package: Some(name),
+        realm,
+        ..
+    } = &s.local
+    else {
+        anyhow::bail!("Expected a Wally package.");
+    };
+    let registry = config
+        .get("package")
+        .and_then(|v| v.get("registry"))
+        .and_then(toml::Value::as_str)
+        .context("Missing Wally registry.")?
+        .trim_end_matches('/');
+    ensure!(
+        registry
+            .strip_suffix(".git")
+            .unwrap_or(registry)
+            .eq_ignore_ascii_case(rproj_core::updates::OFFICIAL_REGISTRY),
+        "Choose a project using the public Wally registry."
+    );
+    let mut edits = BTreeMap::new();
+    let mut read = |key: &str| -> Result<String> {
+        let path = s.project.join(key);
+        let state = file_state(&path, false)?;
+        let value = text(&path)?;
+        ensure!(
+            state.content == Some(blake3::hash(value.as_bytes()).to_string()),
+            "{key} changed during review."
+        );
+        files.insert(key.to_owned(), state);
+        Ok(value)
+    };
+    let original = read("rproj.toml")?;
+    let (updated, project) = record(&original, name)?;
+    if updated != original {
+        review.changes.push(format!("Record {name} in rproj.toml."));
+        edits.insert("rproj.toml".into(), updated);
+    }
+    for key in [ROJO, "jest.project.json"] {
+        if key != ROJO && identity(&s.project.join(key), false)?.is_none() {
+            continue;
+        }
+        let current = read(key)?;
+        let next = mount(&current, realm)?;
+        if next != current {
+            ensure!(
+                !project.dropped.iter().any(|v| v == key),
+                "{key} is excluded from automatic changes."
+            );
+            review
+                .changes
+                .push(format!("Add the {realm} mount in {key}."));
+            edits.insert(key.into(), next);
+        }
+    }
+    if realm != "dependencies"
+        && identity(&s.project.join(".github"), true)?.is_some()
+        && identity(&s.project.join(".github/workflows"), true)?.is_some()
+        && identity(&s.project.join(CI), false)?.is_some()
+        && !project.dropped.iter().any(|key| key == CI)
+    {
+        let current = read(CI)?;
+        let render = |manifest| crate::catalog::quality_checks::project_ci(&project, manifest);
+        let updated = toml::from_str(updated_manifest)?;
+        let next = render(&updated);
+        if current == render(config) && current != next {
+            review.changes.push(format!(
+                "Update the package directories for type generation in {CI}."
+            ));
+            edits.insert(CI.into(), next);
+        } else if current != next {
+            review.changes.push(format!(
+                "Preserve custom {CI}. Check package types manually."
+            ));
+        }
+    }
+    Ok(edits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_record_preserves_comments_and_registry_only_choices() {
+        let input = "mode = 'expert'\npackages = [\n # keep\n 'vide',\n]\nextra = 10\n";
+        let (after, graph) = record(input, "evaera/promise").unwrap();
+        assert_eq!(graph.packages, ["promise", "vide"]);
+        assert_eq!(after, input.replacen('[', "[\"promise\", ", 1));
+        assert_eq!(record(input, "sample/unknown").unwrap().0, input);
+        assert!(record("package_workflow='none'", "evaera/promise").is_err());
+        assert!(record(input, "roblox/jest").is_err());
+    }
+
+    #[test]
+    fn server_mount_is_additive_and_development_is_never_auto_mounted() {
+        let input = r#"{"tree":{"$className":"DataModel","ServerScriptService":{"custom":{}}}}"#;
+        assert!(mount(input, "dev-dependencies").is_err());
+        let updated = mount(input, "server-dependencies").unwrap();
+        let tree: Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(
+            tree["tree"]["ServerScriptService"]["serverPackages"]["$path"],
+            "ServerPackages"
+        );
+        assert!(tree["tree"]["ServerScriptService"]["custom"].is_object());
+        assert_eq!(mount(&updated, "server-dependencies").unwrap(), updated);
+        let mut duplicate = tree.clone();
+        duplicate["tree"]["ReplicatedStorage"] = serde_json::json!({
+            "public": {"$path": {"optional": "serverPACKAGES/"}}
+        });
+        assert!(mount(&duplicate.to_string(), "server-dependencies").is_err());
+        assert!(
+            mount(
+                &updated.replace("ServerPackages", "other"),
+                "server-dependencies"
+            )
+            .is_err()
+        );
+    }
+}

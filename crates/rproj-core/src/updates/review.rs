@@ -5,23 +5,94 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 #[cfg(test)]
 mod tests;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Intent {
+    #[default]
+    Update,
+    Install,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Selection {
+    #[serde(default)]
+    pub intent: Intent,
     pub project: PathBuf,
     pub local: Local,
     pub version: String,
 }
 
 impl Selection {
+    /// An install proposes an absent alias. The worker must check the actual
+    /// registry, manifest, mounts and package graph before accepting this proposal.
+    pub fn install(
+        project: PathBuf,
+        name: &str,
+        version: &str,
+        alias: &str,
+        realm: crate::Realm,
+    ) -> Result<Self> {
+        let selection = Self {
+            intent: Intent::Install,
+            project,
+            local: Local::Package {
+                alias: alias.into(),
+                realm: realm.section().into(),
+                package: Some(name.into()),
+                declaration: String::new(),
+                registry: Some(super::OFFICIAL_REGISTRY.into()),
+                requirement: Some(format!("={version}")),
+                locked: None,
+                resolution: crate::ResolutionState::Unlocked,
+                presence: crate::PresenceState::Missing,
+            },
+            version: version.into(),
+        };
+        selection.declaration()?;
+        Ok(selection)
+    }
+
     /// The exact declaration to install. A compatible Wally range keeps its spelling.
     pub fn declaration(&self) -> Result<String> {
         self.local.source().map_err(anyhow::Error::msg)?;
         let target = Version::parse(&self.version)?;
         ensure!(target.pre.is_empty(), "Choose a stable release");
+        if self.intent == Intent::Install {
+            let Local::Package {
+                alias,
+                realm,
+                package: Some(name),
+                locked: None,
+                declaration,
+                ..
+            } = &self.local
+            else {
+                anyhow::bail!("Choose a new Wally package.");
+            };
+            ensure!(
+                declaration.is_empty()
+                    && matches!(
+                        realm.as_str(),
+                        "dependencies" | "server-dependencies" | "dev-dependencies"
+                    ),
+                "Choose a valid dependency realm."
+            );
+            crate::creation::validate_name(alias).map_err(anyhow::Error::msg)?;
+            ensure!(
+                alias.len() <= 128
+                    && !alias.eq_ignore_ascii_case("_Index")
+                    && !alias.eq_ignore_ascii_case("init")
+                    && !alias.starts_with('-')
+                    && alias
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')),
+                "Choose a module alias using letters, numbers, underscores or internal hyphens."
+            );
+            return Ok(format!("{name}@={target}"));
+        }
         match &self.local {
             Local::Tool { declaration, .. } => {
                 let (repo, pin) = declaration.split_once('@').context("Invalid tool pin")?;
@@ -84,6 +155,7 @@ pub fn choices(project: &std::path::Path, entry: &Entry) -> Vec<Selection> {
     .flatten()
     {
         let s = Selection {
+            intent: Intent::Update,
             project: project.to_owned(),
             local: entry.local.clone(),
             version: version.clone(),

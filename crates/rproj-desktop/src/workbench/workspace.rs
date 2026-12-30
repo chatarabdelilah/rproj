@@ -182,15 +182,19 @@ impl Workbench {
         match self.section {
             Section::Dependencies => {
                 heading = heading.child(overview::count(snapshot.packages.len(), "package"));
-                body = body.child(self.dependencies(snapshot, compact, cx)).child(
-                    div()
-                        .h_flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .pt_3()
-                        .child(self.composition_entry(cx))
-                        .child(self.updates_entry(cx)),
-                );
+                body =
+                    body.child(self.dependencies(snapshot, compact, cx)).child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .pt_3()
+                            .child(Button::new("add-package").label("Add package…").on_click(
+                                cx.listener(|this, _, w, cx| this.show_catalog(None, w, cx)),
+                            ))
+                            .child(self.composition_entry(cx))
+                            .child(self.updates_entry(cx)),
+                    );
             }
             Section::Tools => {
                 heading = heading.child(overview::count(snapshot.tools.len(), "project pin"));

@@ -1,4 +1,6 @@
 use super::*;
+mod install;
+use crate::steps::wally;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -145,6 +147,7 @@ pub(super) struct PackageStage {
     source: Tree,
     installed: Tree,
     files: BTreeMap<String, FileState>,
+    edits: BTreeMap<String, String>,
 }
 impl PackageStage {
     pub(super) fn prepare(s: &Selection, pending: &mut Plan, programs: &Programs) -> Result<Self> {
@@ -159,7 +162,7 @@ impl PackageStage {
         else {
             anyhow::bail!("Expected a resolved package");
         };
-        let files = ["wally.toml", "wally.lock", "sourcemap.json"]
+        let mut files = ["wally.toml", "wally.lock", "sourcemap.json"]
             .into_iter()
             .map(|n| Ok((n.to_string(), file_state(&project.join(n), false)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
@@ -167,23 +170,59 @@ impl PackageStage {
         let installed = packages(project)?;
         let manifest = text(&project.join("wally.toml"))?;
         let config: toml::Value = toml::from_str(&manifest)?;
-        let lock = text(&project.join("wally.lock"))?;
+        let adding = s.intent == Intent::Install;
+        let empty = ["dependencies", "server-dependencies", "dev-dependencies"]
+            .iter()
+            .all(|section| {
+                config
+                    .get(*section)
+                    .is_none_or(|v| v.as_table().is_some_and(toml::Table::is_empty))
+            });
+        let first_install = adding && empty && files["wally.lock"].id.is_none();
+        let lock = if first_install {
+            String::new()
+        } else {
+            let current = text(&project.join("wally.lock"))?;
+            graph(&current, &config).context("Cannot verify the existing wally.lock")?;
+            current
+        };
         let folder = tempfile::tempdir()?;
-        let exact = edit(
-            &manifest,
-            realm,
-            alias,
-            declaration,
-            &format!("{package}@={}", s.version),
-        )?;
-        let reviewed = edit(&manifest, realm, alias, declaration, &s.declaration()?)?;
+        let exact = if adding {
+            wally::add_declaration(&manifest, realm, alias, &s.declaration()?)?
+        } else {
+            edit(
+                &manifest,
+                realm,
+                alias,
+                declaration,
+                &format!("{package}@={}", s.version),
+            )?
+        };
+        let reviewed = if adding {
+            exact.clone()
+        } else {
+            edit(&manifest, realm, alias, declaration, &s.declaration()?)?
+        };
+        let edits = if adding {
+            install::plan(s, &config, &reviewed, &mut files, pending)?
+        } else {
+            BTreeMap::new()
+        };
         let install = |name: &str, decl: &str, lock: &str| -> Result<PathBuf> {
             let dir = folder.path().join(name);
             fs::create_dir(&dir)?;
             copy_tree(project, &dir, &source)?;
             fs::write(dir.join("wally.toml"), decl)?;
-            fs::write(dir.join("wally.lock"), lock)?;
+            if !lock.is_empty() {
+                fs::write(dir.join("wally.lock"), lock)?;
+            }
+            if name != "old"
+                && let Some(rojo) = edits.get("default.project.json")
+            {
+                fs::write(dir.join("default.project.json"), rojo)?;
+            }
             programs.run("wally", &dir, &["install"])?;
+            wally::ensure_sync_mounts(&dir, "default.project.json")?;
             programs.run(
                 "rojo",
                 &dir,
@@ -195,11 +234,23 @@ impl PackageStage {
                 ],
             )?;
             let mut args = vec!["-s", "sourcemap.json"];
-            args.extend(DIRS.into_iter().filter(|d| dir.join(d).is_dir()));
-            programs.run("wally-package-types", &dir, &args)?;
+            // Rojo requires even empty mounts. Only populated Wally trees
+            // have generated links to retype.
+            args.extend(
+                DIRS.into_iter()
+                    .filter(|d| dir.join(d).join("_Index").is_dir()),
+            );
+            if args.len() > 2 {
+                programs.run("wally-package-types", &dir, &args)?;
+            }
             Ok(dir)
         };
         let baseline = install("old", &manifest, &lock)?;
+        let lock = if first_install {
+            text(&baseline.join("wally.lock"))?
+        } else {
+            lock
+        };
         ensure!(
             graph(&text(&baseline.join("wally.lock"))?, &config)? == graph(&lock, &config)?,
             "Current Wally lock cannot be reproduced"
@@ -258,7 +309,10 @@ impl PackageStage {
             }
         }
         ensure!(
-            realms.keys().eq(before.keys()) && realms.keys().eq(after.keys()),
+            realms.keys().eq(before.keys())
+                && realms
+                    .keys()
+                    .eq(after.keys().filter(|key| !adding || *key != alias)),
             "Direct declarations do not match the lockfile root"
         );
         ensure!(
@@ -275,10 +329,17 @@ impl PackageStage {
                 ));
             }
         }
-        pending.changes.push(format!(
-            "wally.toml [{realm}] {alias}: {declaration} → {}",
-            s.declaration()?
-        ));
+        pending.changes.push(if adding {
+            format!(
+                "Add {alias} = \"{}\" to wally.toml [{realm}].",
+                s.declaration()?
+            )
+        } else {
+            format!(
+                "wally.toml [{realm}] {alias}: {declaration} → {}",
+                s.declaration()?
+            )
+        });
         pending.changes.extend(
             old_graph
                 .difference(&new_graph)
@@ -292,6 +353,7 @@ impl PackageStage {
         pending.changes.push("Rebuild installed package directories, typed links and sourcemap.json; preparation downloads public packages.".into());
         pending.inputs = digest(&(&pending.inputs, &source, &installed, &files))?;
         pending.outputs = digest(&(
+            &edits,
             reviewed,
             new_lock,
             contents(&replayed),
@@ -303,6 +365,7 @@ impl PackageStage {
             source,
             installed,
             files,
+            edits,
         })
     }
     pub(super) fn apply(&self, s: &Selection) -> Result<()> {
@@ -368,8 +431,15 @@ impl PackageStage {
                     move_exclusive(&staging.path().join(name), &path)?;
                 }
             }
-            for name in ["wally.toml", "sourcemap.json", "wally.lock"] {
-                let bytes = fs::read(replay.join(name))?;
+            for name in ["wally.toml", "sourcemap.json", "wally.lock"]
+                .into_iter()
+                .chain(self.edits.keys().map(String::as_str))
+            {
+                let bytes = if let Some(edit) = self.edits.get(name) {
+                    edit.as_bytes().to_vec()
+                } else {
+                    fs::read(replay.join(name))?
+                };
                 if self.files[name].content != Some(blake3::hash(&bytes).to_string()) {
                     replace(&project.join(name), &bytes, &self.files[name])?;
                 }

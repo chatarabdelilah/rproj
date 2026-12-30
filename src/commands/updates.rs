@@ -136,10 +136,14 @@ pub(crate) fn collect_selected(path: &Path, local: &Local) -> Result<Entry> {
 }
 
 fn collect_inventory(inventory: Inventory) -> Result<Report> {
+    Ok(report(inventory, release_lookup()))
+}
+
+pub(crate) fn release_lookup() -> impl FnMut(&Source) -> Result<Vec<Version>> {
     let deadline = Instant::now() + Duration::from_secs(18);
     let mut requests = 0;
     let mut limited_hosts = std::collections::BTreeSet::new();
-    Ok(report(inventory, |source| {
+    move |source| {
         let host = match source {
             Source::GitHub(_) => "GitHub",
             Source::Wally(_) => "Wally index",
@@ -178,7 +182,7 @@ fn collect_inventory(inventory: Inventory) -> Result<Report> {
                 .read_to_string()
                 .context("Incomplete or oversized release metadata")
         })
-    }))
+    }
 }
 
 pub fn run(path: Option<&Path>, json: bool) -> Result<()> {

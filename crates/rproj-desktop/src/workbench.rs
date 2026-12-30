@@ -9,6 +9,7 @@ mod library;
 mod notice;
 mod operation;
 mod overview;
+mod packages;
 mod preferences;
 mod project_template;
 mod project_tool;
@@ -515,6 +516,7 @@ pub struct Workbench {
     updates: updates::Session,
     read_notice: Option<(Option<u64>, String)>,
     library: library::Library,
+    package_editor: Option<packages::Editor>,
     browser: projects::Browser,
     template: project_template::Session,
     template_inputs: project_template::Inputs,
@@ -676,6 +678,7 @@ impl Workbench {
             updates: updates::Session::default(),
             read_notice: None,
             library: library::Library::new(window, cx),
+            package_editor: None,
             settings: settings::SettingsSession::default(),
             project_tool: project_tool::Session::default(),
             project_tool_focus: cx.focus_handle(),
@@ -787,6 +790,7 @@ impl Workbench {
         cx.notify();
     }
     fn navigate(&mut self, section: Section) {
+        self.package_editor = None;
         self.source.visible = false;
         self.library.visible = false;
         self.creation.visible = false;
@@ -813,6 +817,7 @@ impl Workbench {
         self.serve.change_project();
         self.build_review = None;
         self.library.project_changed();
+        self.package_editor = None;
         self.creation.visible = false;
         self.switch_workspace(Section::Overview);
         self.details = overview::Details::default();
@@ -833,6 +838,7 @@ impl Workbench {
         self.serve.change_project();
         self.build_review = None;
         self.library.project_changed();
+        self.package_editor = None;
         self.switch_workspace(Section::Home);
         self.pending_switch = None;
         self.watch_log_request.invalidate();
@@ -1491,8 +1497,8 @@ fn operation_label(operation: Operation) -> &'static str {
         Operation::ReuseSaved => "Loading saved composition",
         Operation::PrepareProjectTool => "Preparing project tool setup",
         Operation::SetupProjectTool => "Setting up project tool",
-        Operation::PrepareReviewedUpdate => "Preparing update",
-        Operation::ApplyReviewedUpdate => "Applying reviewed update",
+        Operation::PrepareReviewedUpdate => "Preparing review",
+        Operation::ApplyReviewedUpdate => "Applying reviewed changes",
     }
 }
 fn apply_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {

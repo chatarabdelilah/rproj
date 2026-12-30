@@ -199,14 +199,18 @@ pub fn render_check(selected_tools: &[String], has_tests: bool) -> Option<String
 /// project from the moment it was written; it went unnoticed because
 /// Windows resolves the mapped `packages` to wally's `Packages` anyway and
 /// nobody had run the gate on the Linux runner.
-fn wally_ci_steps(has_server_packages: bool, runner: Option<TestRunner>) -> String {
+fn wally_ci_steps(
+    has_server_packages: bool,
+    has_dev_packages: bool,
+    runner: Option<TestRunner>,
+) -> String {
     // Naming a directory that doesn't exist is an error, and ServerPackages/
     // only exists when something server-realm was selected.
     let mut dirs = vec!["Packages"];
     if has_server_packages {
         dirs.push("ServerPackages");
     }
-    if runner == Some(TestRunner::JestRoblox) {
+    if has_dev_packages || runner == Some(TestRunner::JestRoblox) {
         dirs.push("DevPackages");
     }
     let dirs = dirs.join(" ");
@@ -238,8 +242,34 @@ pub fn ci_workflow(
     runner: Option<TestRunner>,
     backend: crate::graph::JestBackend,
 ) -> String {
+    render_ci(workflow, has_server_packages, false, runner, backend)
+}
+
+pub(crate) fn project_ci(project: &crate::graph::ProjectGraph, manifest: &toml::Value) -> String {
+    let active = |section: &str| {
+        manifest
+            .get(section)
+            .and_then(toml::Value::as_table)
+            .is_some_and(|t| !t.is_empty())
+    };
+    render_ci(
+        project.package_workflow,
+        active("server-dependencies"),
+        active("dev-dependencies"),
+        project.test_runner(),
+        project.jest_backend(),
+    )
+}
+
+fn render_ci(
+    workflow: PackageWorkflow,
+    has_server_packages: bool,
+    has_dev_packages: bool,
+    runner: Option<TestRunner>,
+    backend: crate::graph::JestBackend,
+) -> String {
     let install = match workflow {
-        PackageWorkflow::Wally => wally_ci_steps(has_server_packages, runner),
+        PackageWorkflow::Wally => wally_ci_steps(has_server_packages, has_dev_packages, runner),
         // Submodules arrive with the checkout, and a project with no
         // dependency manager has nothing to install in the first place.
         PackageWorkflow::None => String::new(),

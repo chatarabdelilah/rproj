@@ -34,7 +34,7 @@ def prove(root, binary, target):
                           'registry = "https://github.com/UpliftGames/wally-index"\n'
                           '[dependencies]\nSignals = "sleitnick/signal@=1.5.0"\n')
         (project / 'default.project.json').write_text(json.dumps({'name': 'Live', 'tree': {
-            '$className': 'DataModel', 'ReplicatedStorage': {'Packages': {'$path': 'Packages'}}}}))
+            '$className': 'DataModel', 'ReplicatedStorage': {'packages': {'$path': 'Packages'}}}}))
         run(project, env, 'wally', 'install')
         run(project, env, 'rojo', 'sourcemap', 'default.project.json', '--output', 'sourcemap.json')
         run(project, env, 'wally-package-types', '-s', 'sourcemap.json', 'Packages')
@@ -49,7 +49,7 @@ def prove(root, binary, target):
     def job(action, expect_success=True):
         with tempfile.TemporaryDirectory(dir=root) as path:
             ipc = Path(path)
-            req = {'id': ipc.name, 'protocol': 1, 'action': action}
+            req = {'id': ipc.name, 'protocol': 2, 'action': action}
             (ipc / 'request.json').write_text(json.dumps(req),encoding='utf-8')
             result = run(project, env, binary, '--rproj-workbench', 'reviewed-update-job', path, check=False)
             try:
@@ -59,6 +59,69 @@ def prove(root, binary, target):
             if report['id'] != ipc.name or (result.returncode == 0) != expect_success:
                 raise RuntimeError(f'Unexpected worker outcome: {report["state"]}')
             return report['state']
+
+    if target in ('install', 'first', 'server', 'dev'):
+        if target == 'first':
+            project = root / 'Empty project'
+            project.mkdir()
+            record = project / 'wally.toml'
+            record.write_text('[package]\nname = "proof/empty"\nversion = "0.1.0"\nrealm = "shared"\n'
+                              'registry = "https://github.com/UpliftGames/wally-index"\n[dependencies]\n')
+            (project / 'default.project.json').write_text(json.dumps({'name': 'Empty', 'tree': {
+                '$className': 'DataModel', 'ReplicatedStorage': {'packages': {'$path': 'Packages'}}}}))
+            observed = json.loads(run(project, env, binary, 'updates', '--json').stdout)
+        config = project / 'rproj.toml'
+        config.write_text('mode = "expert"\npackage_workflow = "wally"\npackages = [] # saved\n')
+        addition = {'intent': 'Install', 'project': observed['project'], 'version': '4.0.0',
+                    'local': {**entry['local'], 'package': 'evaera/promise', 'alias': 'Async',
+                              'requirement': '=4.0.0', 'locked': None, 'declaration': '',
+                              'presence': 'missing', 'resolution': 'unlocked'}}
+        section, directory = 'dependencies', 'Packages'
+        if target == 'install':
+            lock = project / 'wally.lock'
+            original_lock = lock.read_bytes()
+            lock.write_bytes(b'')
+            refusal = job({'Prepare': addition}, False)['Failed']
+            if refusal['possible_writes'] or 'wally.lock' not in refusal['reason']:
+                raise RuntimeError(f'Expected invalid lock refusal: {refusal}')
+            lock.write_bytes(original_lock)
+        if target in ('server', 'dev'):
+            section = f'{target}-dependencies'
+            directory = 'ServerPackages' if target == 'server' else 'DevPackages'
+            addition['local']['realm'] = section
+        if target == 'dev':
+            refusal = job({'Prepare': addition}, False)['Failed']
+            if refusal['possible_writes'] or 'DevPackages' not in refusal['reason']:
+                raise RuntimeError(f'Expected missing dev mount refusal: {refusal}')
+            rojo = project / 'default.project.json'
+            tree = json.loads(rojo.read_text())
+            tree['tree']['ReplicatedStorage']['devPackages'] = {'$path': directory}
+            rojo.write_text(json.dumps(tree))
+            (project / directory).mkdir()
+            run(project, env, 'rojo', 'sourcemap', rojo.name, '--output', 'sourcemap.json')
+        plan = job({'Prepare': addition})['Prepared']
+        if plan['blockers'] or 'Async' in record.read_text():
+            raise RuntimeError(f'Unexpected installation review: {plan}')
+        config.write_text(config.read_text() + '# concurrent save\n')
+        if job({'Apply': plan}, False)['Failed']['possible_writes']:
+            raise RuntimeError('Stale project configuration was accepted')
+        plan = job({'Prepare': addition})['Prepared']
+        if job({'Apply': plan}) != 'Applied':
+            raise RuntimeError('Package installation did not finish')
+        manifest = tomllib.loads(record.read_text())
+        declarations = manifest[section]
+        expected = {'Async': 'evaera/promise@=4.0.0'}
+        if target == 'install':
+            expected['Signals'] = 'sleitnick/signal@=1.5.0'
+        if target != 'first' and manifest['dependencies']['Signals'] != 'sleitnick/signal@=1.5.0':
+            raise RuntimeError('Another direct dependency changed')
+        if (declarations != expected
+                or tomllib.loads(config.read_text())['packages'] != ['promise']
+                or '# saved' not in config.read_text() or '# concurrent save' not in config.read_text()
+                or not any((project / directory).glob('Async.lu*'))):
+            raise RuntimeError('Unexpected install effects')
+        print('Verified exact installation, custom alias, recorded choice and stale review refusal.')
+        return
 
     original = record.read_bytes()
     if target == 'wally':
@@ -107,7 +170,7 @@ def prove(root, binary, target):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
-    parser.add_argument('target', choices=['wally', 'rokit'])
+    parser.add_argument('target', choices=['wally', 'rokit', 'install', 'first', 'server', 'dev'])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='rproj-worker-proof-') as directory:
         prove(Path(directory), args.binary.resolve(strict=True), args.target)

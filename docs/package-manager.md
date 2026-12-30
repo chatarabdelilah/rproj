@@ -1,7 +1,7 @@
 # Package Manager
 
 This design targets Windows Desktop and existing rproj projects configured for
-the public Wally registry. It describes planned work. See the [roadmap](plan.md)
+the public Wally registry. See the [roadmap](plan.md)
 for delivery status. Existing direct commands and their output stay compatible.
 
 ## Discovery & Installation
@@ -124,5 +124,24 @@ back, opening its guide and pressing `Esc` preserved the query and expanded row.
 The core test contacted the public registry separately. Desktop tests simulated
 an offline response and cancellation. The existing Windows update worker
 rejected a stale review and applied `Signals` version `2.0.3` in a disposable
-project. This covered the existing update path. Installation, removal and
-restoration still require their own acceptance runs.
+project. This covered the existing update path.
+
+## Installation Evidence
+
+On December 30, 2026, a Windows source build based on `95cd0c9` opened a
+disposable project in a real GPUI window with separate preferences. From
+Catalog, **Search Wally** found `evaera/promise`. Choosing version `4.0.0`
+and **Prepare review** opened the review. **Keep reviewing** left the
+lockfile and package tree absent. Confirming the installation opened
+Dependencies with `promise` expanded. The lock resolution and generated
+alias matched the review.
+
+The [worker proof](../scripts/prove-reviewed-update-worker.py) used Wally
+`0.3.2`, Rojo `7.7.0` and wally-package-types `1.6.2` on Windows. The
+`install`, `first`, `server` and `dev` cases exercised custom alias `Async`,
+an existing unrelated pin, first installation without a lock, server placement
+and development placement. The worker refused a missing development mount
+and an intervening edit to `rproj.toml`. These placement checks ran through
+the private worker. Only the shared installation used the native window.
+Controlled tests covered duplicate mounts, reserved aliases, catalog
+records, registry-only records and grouped edits.

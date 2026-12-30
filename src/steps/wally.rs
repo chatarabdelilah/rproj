@@ -111,6 +111,9 @@ fn merge_selected_contents(existing: &str, selected: &[String]) -> Result<String
         let spec = wally_packages::find(key)
             .with_context(|| format!("unknown selected Wally package `{key}`"))?;
         let alias = manifest_key(spec);
+        if has_source(&manifest, spec) {
+            continue;
+        }
         let section = match spec.realm {
             Realm::Shared => "dependencies",
             Realm::Server => "server-dependencies",
@@ -144,6 +147,66 @@ fn dependency_sections<'a>(manifest: &'a toml::Value, alias: &str) -> Vec<&'a st
                 .is_some_and(|dependencies| dependencies.contains_key(alias))
         })
         .collect()
+}
+
+fn has_source(manifest: &toml::Value, spec: &wally_packages::PackageSpec) -> bool {
+    if rproj_core::creation::capability_owned(spec.key) {
+        return false;
+    }
+    direct_dependencies(manifest).is_some_and(|deps| {
+        deps.iter().any(|(_, _, value)| {
+            value.split_once('@').is_some_and(|(name, _)| {
+                spec.source
+                    .split_once('@')
+                    .is_some_and(|(id, _)| id == name)
+            })
+        })
+    })
+}
+
+pub(crate) fn add_declaration(
+    existing: &str,
+    section: &str,
+    alias: &str,
+    source: &str,
+) -> Result<String> {
+    let mut expected: toml::Value = toml::from_str(existing)?;
+    let deps = direct_dependencies(&expected).context("Unsupported Wally dependency layout.")?;
+    for (_, key, value) in deps {
+        anyhow::ensure!(
+            !key.eq_ignore_ascii_case(alias),
+            "Choose a unique alias across all realms."
+        );
+        anyhow::ensure!(
+            value.split_once('@').map(|(n, _)| n) != source.split_once('@').map(|(n, _)| n),
+            "This package is already declared. Manage its existing alias instead."
+        );
+    }
+    let table = expected
+        .as_table_mut()
+        .context("Expected a Wally manifest.")?
+        .entry(section)
+        .or_insert_with(|| toml::Table::new().into());
+    table
+        .as_table_mut()
+        .context("Expected a dependency table.")?
+        .insert(alias.into(), source.into());
+    let mut lines = existing.lines().map(str::to_owned).collect();
+    insert_dependency(&mut lines, section, alias, source);
+    let newline = if existing.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut updated = lines.join(newline);
+    if existing.ends_with('\n') {
+        updated.push_str(newline);
+    }
+    anyhow::ensure!(
+        toml::from_str::<toml::Value>(&updated)? == expected,
+        "Cannot safely edit this Wally layout."
+    );
+    Ok(updated)
 }
 
 fn insert_dependency(lines: &mut Vec<String>, section: &str, alias: &str, source: &str) {
@@ -303,9 +366,10 @@ fn packages_ready_from_manifest(project_dir: &Path, selected: &[String]) -> Opti
     for key in selected {
         let spec = wally_packages::find(key)?;
         let expected_section = realm_section(spec.realm);
-        if !dependencies
-            .iter()
-            .any(|(section, alias, _)| *section == expected_section && *alias == manifest_key(spec))
+        if !has_source(&manifest, spec)
+            && !dependencies.iter().any(|(section, alias, _)| {
+                *section == expected_section && *alias == manifest_key(spec)
+            })
         {
             return Some(false);
         }
@@ -387,7 +451,7 @@ fn package_alias_exists(project_dir: &Path, section: &str, alias: &str) -> bool 
             .any(|extension| root.join(format!("{alias}.{extension}")).is_file())
 }
 
-fn ensure_sync_mounts(project_dir: &Path, project_file: &str) -> Result<()> {
+pub(crate) fn ensure_sync_mounts(project_dir: &Path, project_file: &str) -> Result<()> {
     // With zero dependencies `wally install` doesn't just skip creating
     // Packages/ - it *removes* an existing empty one (verified). The
     // project file maps that path, and rojo refuses to generate a sourcemap
@@ -415,8 +479,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn new_alias_survives_grouped_edits_and_rejects_case_collisions() {
+        let input = "# saved\r\n[dependencies] # preserve\r\n";
+        let result =
+            add_declaration(input, "dependencies", "Async", "evaera/promise@=4.0.0").unwrap();
+        assert_eq!(
+            result,
+            format!("{input}Async = \"evaera/promise@=4.0.0\"\r\n")
+        );
+        assert_eq!(
+            merge_selected_contents(&result, &["promise".into()]).unwrap(),
+            result
+        );
+        assert!(
+            add_declaration(
+                &result,
+                "server-dependencies",
+                "async",
+                "sample/other@=1.0.0"
+            )
+            .is_err()
+        );
+        assert!(
+            add_declaration(&result, "dependencies", "Promise", "evaera/promise@=4.0.0").is_err()
+        );
+    }
+
+    #[test]
     fn jest_packages_use_exact_dev_dependencies_and_aliases() {
         let selected = vec!["jest".into(), "jest-globals".into()];
+        let grouped = merge_selected_contents(
+            "[dev-dependencies]\nCustom = \"roblox/jest@=3.20.1\"\n",
+            &selected,
+        )
+        .unwrap();
+        assert!(grouped.contains("Jest = \"roblox/jest@=3.20.1\""));
         let manifest = render_wally_toml("rproj/demo", &selected).unwrap();
         assert!(manifest.contains("[dev-dependencies]"), "{manifest}");
         assert!(

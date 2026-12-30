@@ -579,16 +579,26 @@ fn plan_for(
         if wants(".github/workflows/ci.yml") {
             let has_server_packages =
                 workflow == PackageWorkflow::Wally && wally_packages::has_server_realm(packages);
-            push(
-                &mut upgrade,
-                project_dir,
-                ".github/workflows/ci.yml",
+            let contents = if workflow == PackageWorkflow::Wally
+                && let Some(manifest) = upgrade.read(project_dir, "wally.toml")?
+            {
+                crate::catalog::quality_checks::project_ci(
+                    project,
+                    &toml::from_str(&manifest).context("Cannot read Wally realms for CI.")?,
+                )
+            } else {
                 ci_workflow(
                     workflow,
                     has_server_packages,
                     runner,
                     project.jest_backend(),
-                ),
+                )
+            };
+            push(
+                &mut upgrade,
+                project_dir,
+                ".github/workflows/ci.yml",
+                contents,
                 "the generated CI workflow",
             )?;
         }

@@ -2,6 +2,27 @@ use super::*;
 use crate::updates::OFFICIAL_REGISTRY;
 use crate::{PresenceState, ResolutionState};
 
+#[test]
+fn install_requires_safe_module_names_and_exact_stable_versions() {
+    let choose = |alias: &str, version: &str| {
+        Selection::install(
+            "Project".into(),
+            "sample/signals",
+            version,
+            alias,
+            crate::Realm::Shared,
+        )
+    };
+    for alias in ["", "NUL", "_index", "IniT", "COM1", "../path", "alias.lua"] {
+        assert!(choose(alias, "1.0.0").is_err());
+    }
+    assert!(choose("Signals", "1.2.0-beta.1").is_err());
+    assert_eq!(
+        choose("Signals", "1.2.0").unwrap().declaration().unwrap(),
+        "sample/signals@=1.2.0"
+    );
+}
+
 fn package(req: &str) -> Local {
     Local::Package {
         alias: "Signals".into(),
@@ -50,6 +71,7 @@ fn offers_only_reproducible_newer_observed_targets() {
 #[test]
 fn completion_requires_matching_owner_phase_and_exit() {
     let selection = Selection {
+        intent: Intent::Update,
         project: "Skyline".into(),
         local: package("^1.2.0"),
         version: "1.3.0".into(),
