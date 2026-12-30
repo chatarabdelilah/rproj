@@ -1,30 +1,39 @@
 # Rojo Serve » Windows Acceptance
 
-December 29, 2026. [Serve](../README.md#serve-a-project-in-studio) is available
+December 30, 2026. [Serve](../README.md#serve-a-project-in-studio) is available
 in Windows source builds. The published alpha remains `0.29.1`.
 
 ## Result & Limits
 
-**Serving** appeared with Studio closed. The owned Rojo listener served saved
-edits through its API. **Studio sync remains unverified.** Roblox Studio
-`0.748.0.7481526` and `RojoManagedPlugin.rbxm` were installed. The disposable
-project responded to `/api/rojo`, but no Studio operator was available to
-connect the plugin or confirm a change in a place.
-
-To finish that check, start a disposable project containing
-`ReplicatedStorage.S4Probe`. Open a new unsaved Baseplate, connect the plugin
-to the displayed endpoint and confirm only the expected changes. Verify the
-initial module source, save a distinct edit on disk and verify the new text in
-the same place. Stop Serve and close without publishing.
+**Serving** confirms that the owned Rojo process is listening. On December 29,
+the status appeared with Studio closed and the Rojo API reflected saved edits.
+The [Studio plugin check](#studio-plugin-check) separately confirmed that a
+saved edit reached the intended place.
 
 Sign-out and reboot remain unverified. The expected result after each is a
 stopped session until the user starts Serve. Independent listeners stood in
 for servers owned by other tools. The VS Code extension itself was not tested.
 
+## Studio Plugin Check
+
+On December 30, 2026, we built the Windows CLI from `9ece346` with
+`cargo +1.100.1 build --frozen --no-default-features --bin rproj` and ran
+`rproj serve start` in a disposable project. Its `default.project.json` mapped
+`S4Probe.luau` to `ReplicatedStorage.S4Probe`. Rojo `7.7.0` ran through Rokit.
+
+1. **Connect** → The operator connected the Rojo plugin in a new unsaved
+   Baseplate to `127.0.0.1:34872`. The module showed `return "READY-482"`.
+2. **Save** → After the source file changed on disk, the operator read back
+   `return "SYNCED-739"` in the same module without reconnecting. Windows showed
+   Roblox Studio `0.751.0.7511605` connected to the same Rojo listener.
+3. **Stop** → We confirmed the project and listener owner, then ran
+   `rproj serve stop`. The `rproj serve status` command reported the session
+   stopped and Windows confirmed the listener had released the port.
+
 ## Revisions & Isolation
 
-Started at `3bde5e0` after foreground CLI `1e7c065` and background control
-`e609993`. The acceptance changes at `41d622b` fix clipped log text and
+The December 29 checks started at `3bde5e0` after foreground CLI `1e7c065` and
+background control `e609993`. The acceptance changes at `41d622b` fix clipped log text and
 clarify connection and Watch guidance. Rechecked affected behavior in native
 windows and ran the repository checks on the corrected source.
 
