@@ -7,8 +7,7 @@ const PAGE_SIZE: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Search {
-    // Dropping the foreground task cancels delivery even for repeated identical queries.
-    pending: Option<Task<()>>,
+    pending: bool,
     result: Option<Result<Vec<Package>, String>>,
     page: usize,
     expanded: Option<usize>,
@@ -27,31 +26,21 @@ impl Search {
     }
 
     pub(super) fn visible(&self) -> bool {
-        self.guide_depth.is_none() && (self.pending.is_some() || self.result.is_some())
+        self.guide_depth.is_none() && (self.pending || self.result.is_some())
     }
 }
 
 impl Workbench {
     fn search_registry(&mut self, cx: &mut Context<Self>) {
-        // A running synchronous request can outlive its cancelled UI task. Keep
-        // the slot until the request actually finishes, even across navigation.
-        if self.library.registry_request.upgrade().is_some() {
-            self.library.registry = Search {
-                result: Some(Err(
-                    "A previous Wally search is finishing. Try again shortly.".into(),
-                )),
-                ..Default::default()
-            };
-            cx.notify();
+        // Keep one task through foreground delivery. Cancellation discards the
+        // result immediately but cannot interrupt an in-flight synchronous read.
+        if self.library.registry_request.is_some() {
             return;
         }
-        let slot = Arc::new(());
-        self.library.registry_request = Arc::downgrade(&slot);
         let query = self.library.query_text.clone();
-        let request = cx.background_executor().spawn(async move {
-            let _slot = slot;
-            registry::search(&query).map_err(|error| error.to_string())
-        });
+        let request = cx
+            .background_executor()
+            .spawn(async move { registry::search(&query).map_err(|error| error.to_string()) });
         self.await_registry(request, cx);
     }
 
@@ -64,15 +53,17 @@ impl Workbench {
             let result = request.await;
             let _ = owner.update(cx, |this, cx| {
                 let lib = &mut this.library;
-                if lib.visible && lib.registry.pending.is_some() {
+                lib.registry_request = None;
+                if lib.visible && lib.registry.pending {
                     lib.registry.result = Some(result);
-                    lib.registry.pending = None;
-                    cx.notify();
                 }
+                lib.registry.pending = false;
+                cx.notify();
             });
         });
+        self.library.registry_request = Some(pending);
         self.library.registry = Search {
-            pending: Some(pending),
+            pending: true,
             ..Default::default()
         };
         cx.notify();
@@ -106,7 +97,8 @@ impl Workbench {
 
     pub(super) fn registry_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let lib = &self.library;
-        let pending = lib.registry.pending.is_some();
+        let pending = lib.registry.pending;
+        let cancelling = !pending && lib.registry_request.is_some();
         div()
             .h_flex()
             .gap_2()
@@ -120,10 +112,12 @@ impl Workbench {
                 Button::new("catalog-search-wally")
                     .label(if pending {
                         "Cancel search"
+                    } else if cancelling {
+                        "Cancelling…"
                     } else {
                         "Search Wally"
                     })
-                    .disabled(lib.query_text.trim().is_empty())
+                    .disabled(cancelling || lib.query_text.trim().is_empty())
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if pending {
                             this.registry_back(w, cx);
@@ -335,7 +329,6 @@ mod tests {
     use crate::workbench::ui_tests::fixture;
     use gpui_kit::test::TestWindowExt;
     use gpui_kit::{AppContext, Focusable, Task, TestAppContext, px, size};
-    use std::sync::Arc;
 
     #[test]
     fn evicting_the_registry_bookmark_keeps_the_current_guide() {
@@ -351,17 +344,13 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn busy_registry_refuses_overlap_and_back_focuses_compact_results(cx: &mut TestAppContext) {
+    fn back_focuses_compact_results_after_resize(cx: &mut TestAppContext) {
         let (_root, handle, view) = fixture(cx);
-        let slot = Arc::new(());
         cx.update_window(handle, |_, w, cx| {
             view.update(cx, |this, cx| {
                 this.show_catalog(None, w, cx);
                 this.library.reading = true;
-                this.library.registry_request = Arc::downgrade(&slot);
-                this.search_registry(cx);
-                assert!(matches!(this.library.registry.result, Some(Err(_))));
-                assert!(this.library.registry.pending.is_none());
+                this.library.registry.result = Some(Ok(Vec::new()));
             });
         })
         .unwrap();
@@ -463,17 +452,28 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn cancellation_cannot_replace_bundled_results(cx: &mut TestAppContext) {
+    fn cancellation_blocks_same_query_until_delivery_then_allows_retry(cx: &mut TestAppContext) {
         let (_root, handle, view) = fixture(cx);
         cx.update_window(handle, |_, w, cx| {
             view.update(cx, |this, cx| {
                 this.show_catalog(None, w, cx);
                 this.await_registry(Task::ready(Err("late response".into())), cx);
                 this.catalog_back(w, cx);
+                this.search_registry(cx);
+                assert!(!this.library.registry.pending);
+                assert!(this.library.registry_request.is_some());
             });
         })
         .unwrap();
         cx.run_until_parked();
-        cx.update(|cx| assert!(!view.read(cx).library.registry.visible()));
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                assert!(!this.library.registry.visible());
+                assert!(this.library.registry_request.is_none());
+                this.await_registry(Task::ready(Ok(Vec::new())), cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|cx| assert!(matches!(view.read(cx).library.registry.result, Some(Ok(_)))));
     }
 }
