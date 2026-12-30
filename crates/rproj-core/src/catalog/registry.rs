@@ -63,7 +63,10 @@ fn parse(body: &str) -> Result<Vec<Package>> {
             let mut versions = record
                 .versions
                 .iter()
-                .map(|s| Version::parse(s).context("Wally returned an invalid version."))
+                .map(|s| {
+                    ensure!(s.len() <= 128, "Wally returned an oversized version.");
+                    Version::parse(s).context("Wally returned an invalid version.")
+                })
                 .collect::<Result<Vec<_>>>()?;
             versions.retain(|v| v.pre.is_empty());
             versions.sort_unstable_by(|a, b| b.cmp(a));
@@ -94,10 +97,15 @@ fn parse(body: &str) -> Result<Vec<Package>> {
             continue;
         };
         let name = source.split_once('/').map(|(_, name)| name);
-        if let Some(first) = packages[..index].iter().position(|p| {
-            p.name.split_once('/').map(|(_, name)| name) == name && p.guide().is_none()
-        }) {
-            packages[first..=index].rotate_right(1);
+        let mut current = index;
+        for earlier in (0..index).rev() {
+            if packages[earlier].name.split_once('/').map(|(_, name)| name) == name {
+                if packages[earlier].guide().is_some() {
+                    break;
+                }
+                packages.swap(earlier, current);
+                current = earlier;
+            }
         }
     }
     Ok(packages)
@@ -144,12 +152,14 @@ mod tests {
         let results = parse(
             r#"[
             {"scope":"sample","name":"promise","versions":["2.0.0-beta.1"]},
+            {"scope":"sample","name":"other","versions":[]},
             {"scope":"evaera","name":"promise","versions":["1.2.0","1.10.0","1.2.0"]}
         ]"#,
         )
         .unwrap();
-        assert!(results[1].guide().is_none());
-        assert!(results[1].versions.is_empty());
+        assert_eq!(results[1].name, "sample/other");
+        assert!(results[2].guide().is_none());
+        assert!(results[2].versions.is_empty());
         assert_eq!(results[0].guide().unwrap().key, "promise");
         assert_eq!(
             results[0].versions,

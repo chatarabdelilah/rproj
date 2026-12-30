@@ -14,6 +14,8 @@ pub(super) struct Search {
     expanded: Option<usize>,
     scroll: ScrollHandle,
     guide_depth: Option<usize>,
+    bundled: Option<Bookmark>,
+    version_page: usize,
 }
 
 impl Search {
@@ -81,6 +83,15 @@ impl Workbench {
         let lib = &mut self.library;
         if lib.registry.guide_depth == Some(lib.history.len()) {
             lib.registry.guide_depth = None;
+            if let Some(previous) = lib.registry.bundled.take() {
+                lib.load(previous.selected, cx);
+                lib.guide_scroll.set_offset(previous.guide_offset);
+                lib.scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .set_offset(previous.list_offset);
+            }
         } else if lib.registry.visible() {
             if lib.registry.expanded.take().is_none() {
                 lib.registry = Search::default();
@@ -237,6 +248,7 @@ impl Workbench {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let state = &mut this.library.registry;
                                     state.expanded = (!expanded).then_some(index);
+                                    state.version_page = 0;
                                     state.scroll.scroll_to_item(index % PAGE_SIZE);
                                     cx.notify();
                                 })),
@@ -257,6 +269,8 @@ impl Workbench {
                 let versions = package
                     .versions
                     .iter()
+                    .skip(state.version_page * PAGE_SIZE)
+                    .take(PAGE_SIZE)
                     .map(ToString::to_string)
                     .collect::<Vec<_>>();
                 row = row.child(div().id("wally-versions").test_support().text_sm().child(
@@ -266,6 +280,29 @@ impl Workbench {
                         format!("Stable versions   {}", versions.join(", "))
                     },
                 ));
+                let pages = package.versions.len().div_ceil(PAGE_SIZE);
+                if pages > 1 {
+                    let page = state.version_page;
+                    let mut controls = div()
+                        .h_flex()
+                        .gap_2()
+                        .child(format!("Versions   {} of {pages}", page + 1));
+                    for (id, label, next) in [
+                        ("wally-newer", "Newer", page.saturating_sub(1)),
+                        ("wally-older", "Older", (page + 1).min(pages - 1)),
+                    ] {
+                        controls = controls.child(
+                            Button::new(id)
+                                .label(label)
+                                .disabled(next == page)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.library.registry.version_page = next;
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    row = row.child(controls);
+                }
                 if let Some(spec) = guide {
                     row = row.child(
                         Button::new("wally-open-guide")
@@ -273,6 +310,7 @@ impl Workbench {
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 let lib = &mut this.library;
                                 lib.registry.guide_depth = Some(lib.history.len());
+                                lib.registry.bundled = Some(lib.bookmark(lib.rows_focus.clone()));
                                 lib.load(EntryId::new(Kind::Package, spec.key), cx);
                                 lib.reading = true;
                                 lib.guide_focus.focus(w, cx);
@@ -350,19 +388,26 @@ mod tests {
                 this.library.registry.result = Some(Ok(vec![Package {
                     name: "evaera/promise".into(),
                     description: "Promise".into(),
-                    versions: vec!["4.0.0".parse().unwrap()],
+                    versions: (0..1024)
+                        .rev()
+                        .map(|n| format!("4.0.{n}").parse().unwrap())
+                        .collect(),
                 }]));
             });
             w.render_frame(cx);
             w.click("wally-result-evaera/promise", cx);
             w.render_frame(cx);
             assert!(w.find("wally-versions").visible());
+            w.click("wally-older", cx);
+            w.render_frame(cx);
             w.click("wally-open-guide", cx);
             w.render_frame(cx);
             assert!(w.find("catalog-panes").visible());
             w.click("catalog-back", cx);
             w.render_frame(cx);
             assert!(w.find("wally-versions").visible());
+            assert_eq!(view.read(cx).library.registry.version_page, 1);
+            assert_eq!(view.read(cx).library.selected.key, "scribe");
             w.click("catalog-bundled", cx);
             w.render_frame(cx);
             assert!(w.find("catalog-panes").visible());
