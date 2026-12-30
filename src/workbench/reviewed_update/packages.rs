@@ -62,7 +62,14 @@ pub(super) fn source_tree(project: &Path, with_jest: bool) -> Result<Tree> {
             .any(|name| normalized.eq_ignore_ascii_case(name)),
             "Rojo mounts {normalized} as source. Resolve this overlap before changing packages."
         );
-        if DIRS.iter().any(|name| rel.starts_with(name)) {
+        if rel.components().next().is_some_and(|part| {
+            DIRS.iter().any(|name| {
+                part.as_os_str()
+                    .to_string_lossy()
+                    .trim_end_matches([' ', '.'])
+                    .eq_ignore_ascii_case(name)
+            })
+        }) {
             continue;
         }
         for ancestor in rel
@@ -288,6 +295,9 @@ impl PackageStage {
                         &["sourcemap", jest, "--output", "sourcemap.json"],
                     )
                     .context("Rojo could not validate jest.project.json")?;
+                if adding && name != "old" && realm == "server-dependencies" {
+                    install::verify_server(&dir, alias)?;
+                }
             }
             programs.run(
                 "rojo",
@@ -299,6 +309,9 @@ impl PackageStage {
                     "sourcemap.json",
                 ],
             )?;
+            if adding && name != "old" && realm == "server-dependencies" {
+                install::verify_server(&dir, alias)?;
+            }
             let mut args = vec!["-s", "sourcemap.json"];
             // Rojo requires even empty mounts. Only populated Wally trees
             // have generated links to retype.
@@ -470,6 +483,9 @@ impl PackageStage {
             packages(project)? == self.installed,
             "Local packages changed; prepare again"
         );
+        // A crash leaves the operation directory and its original files together.
+        // Retain which managed paths existed before the first replacement.
+        write_atomic(&staging.path().join("originals.json"), &self.files)?;
         let applied = (|| -> Result<()> {
             let mut expected_files = self.files.clone();
             for name in DIRS {
@@ -526,7 +542,8 @@ impl PackageStage {
                         install::input_state(project, name)? == self.files[name],
                         "{name} changed during Apply"
                     );
-                    replace(&project.join(name), &bytes, &self.files[name])?;
+                    let backup = staging.path().join("previous-files").join(name);
+                    replace_preserving(&project.join(name), &bytes, &self.files[name], &backup)?;
                     let written = install::input_state(project, name)?;
                     ensure!(
                         written.content == Some(blake3::hash(&bytes).to_string()),

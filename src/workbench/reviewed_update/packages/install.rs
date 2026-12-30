@@ -89,6 +89,34 @@ pub(super) fn project_document(input: &str) -> Result<Value> {
     Ok(document)
 }
 
+pub(super) fn verify_server(dir: &Path, alias: &str) -> Result<()> {
+    let map: Value = serde_json::from_str(&text(&dir.join("sourcemap.json"))?)?;
+    let mut node = &map;
+    ensure!(
+        node["className"] == "DataModel",
+        "Expected a Rojo DataModel."
+    );
+    for (name, class) in [
+        ("ServerScriptService", "ServerScriptService"),
+        ("serverPackages", "Folder"),
+        (alias, "ModuleScript"),
+    ] {
+        let mut matches = node["children"]
+            .as_array()
+            .context("Missing server hierarchy")?
+            .iter()
+            .filter(|v| v["name"] == name);
+        node = matches
+            .next()
+            .context("Missing server mount in Rojo sourcemap")?;
+        ensure!(
+            matches.next().is_none() && node["className"] == class,
+            "Ambiguous or unsafe server placement for {name}."
+        );
+    }
+    Ok(())
+}
+
 fn mount(input: &str, realm: &str, alias: &str) -> Result<String> {
     let mut document = project_document(input)?;
     let (parent, key, folder) = match realm {
@@ -101,6 +129,11 @@ fn mount(input: &str, realm: &str, alias: &str) -> Result<String> {
         .get_mut("tree")
         .and_then(Value::as_object_mut)
         .context("Expected a Rojo tree.")?;
+    ensure!(
+        realm != "server-dependencies"
+            || tree.get("$className").and_then(Value::as_str) == Some("DataModel"),
+        "Server packages require a Rojo DataModel."
+    );
     let service = tree
         .entry(parent)
         .or_insert_with(|| serde_json::json!({}))
@@ -300,6 +333,14 @@ mod tests {
             optional
         );
         let input = r#"{"tree":{"$className":"DataModel","ServerScriptService":{"custom":{}}}}"#;
+        assert!(
+            mount(
+                &input.replace("DataModel", "Folder"),
+                "server-dependencies",
+                "Async"
+            )
+            .is_err()
+        );
         assert!(mount(input, "dev-dependencies", "Async").is_err());
         let updated = mount(input, "server-dependencies", "Async").unwrap();
         let tree: Value = serde_json::from_str(&updated).unwrap();
