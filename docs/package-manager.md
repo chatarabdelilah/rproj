@@ -1,0 +1,112 @@
+# Package Manager
+
+This design targets Windows Desktop and existing rproj projects configured for
+the public Wally registry. It describes planned work. See the [roadmap](plan.md)
+for delivery status. Existing direct commands and their output stay compatible.
+
+## Discovery & Installation
+
+Catalog opens with bundled results. Typing filters those locally. Only an explicit
+**Search Wally** sends the query to the [public registry](https://github.com/UpliftGames/wally#registry-api).
+Label the source and match guides by full package identity. Keep input, selection
+and scroll position when returning from details. Example data follows.
+
+```text
+Catalog                                 [Back to Dependencies]
+[ promise                         ]     [Search Wally]
+[Bundled guides]  [Wally results]
+
+evaera/promise        Curated guide     Promise for Luau
+example/promise       Wally             A different package
+```
+
+Show loading, cancellation, no matches and failure separately. Keep bundled guides
+available offline. Ignore stale responses after a new search or navigation.
+Opening a result shows its description, full name, available stable versions,
+curated guide when present and matching project declarations.
+
+```text
+[Back to results]   evaera/promise                   [Guide]
+Promise for Luau
+Example project     No direct dependency             [Install...]
+
+Install evaera/promise
+Version  [4.0.0 v]  Alias [promise        ]  Realm [Shared v]
+Declaration         promise = "evaera/promise@=4.0.0"
+Destination         Packages/
+[Cancel]                                        [Prepare review]
+```
+
+Without a compatible project, explain how to open one. For an existing declaration,
+offer **Manage dependency**. Suggest the catalog alias or a valid name derived from
+the registry entry. Reject invalid aliases, Windows path conflicts and collisions
+across realms. Validate placement for the selected release. Require an existing
+compatible mount for development packages. Never expose a development folder to
+clients by adding a mount during installation.
+
+## Dependencies & Review
+
+```text
+Dependencies           [Add package]  [View updates...]  [Restore...]
+promise    evaera/promise    Shared
+Declared   =4.0.0            Locked 4.0.0           Files present
+[View in Catalog]  [Change version...]  [Update...]  [Remove...]
+
+Review removal                                     Example project
+Remove promise from shared dependencies
+  wally.toml      Remove the direct declaration
+  rproj.toml      Remove the saved selection
+  wally.lock      Show each affected resolution
+  Packages/       Remove the alias and show generated file changes
+[Cancel]                                            [Remove...]
+
+Confirm removal of promise from Example project?
+[Keep]                                              [Remove]
+```
+
+Identify a dependency by project, realm and alias. Keep recorded choices,
+declarations, resolutions and disk evidence distinct. Return focus to the
+affected row or its nearest survivor. Keep the keyboard default on **Keep**.
+The existing grouped editor continues to manage packages and capabilities.
+
+| Operation | Review contract |
+| --- | --- |
+| Add | Verify the selected public release and pin it exactly. |
+| Change version | Allow any stable version. Show an explicit downgrade warning and the exact pin. |
+| Update | Reuse the current compatible and latest stable choices and requirement rules. |
+| Remove | Remove one direct alias. Show retained transitive dependencies and protect feature requirements. |
+| Restore | Repair missing generated files from a reproducible lock without changing declarations or resolutions. |
+
+## Safety & Implementation
+
+1. **Inspect** → Keep shared validation and planning in `rproj-core`. Use a matching
+   private worker for bounded network and process work. Reject unsupported registries,
+   unsafe layouts and ambiguous mappings with actionable explanations.
+2. **Stage** → Reconstruct the baseline in temporary storage. Resolve the proposed
+   manifest with Wally, recreate required empty directories, generate the Rojo
+   sourcemap and run wally-package-types. Verify by replay. A missing or inconsistent
+   lock cannot authorize restoration.
+3. **Review** → Show blockers first. Preserve local edits, comments, unknown files
+   and unrelated direct resolutions. Reconcile catalog selections by identity,
+   including custom aliases. Keep registry-only dependencies in Wally. Preview
+   necessary managed mount and CI changes. Protect enabled features such as Jest.
+4. **Apply** → After confirmation, recheck inputs, tools, project ownership and
+   proposed outputs under the mutation guard. Refuse stale plans and conflicting
+   Watch or Serve activity. Preserve displaced originals and recovery information
+   across interruption. Report incomplete work on restart.
+5. **Verify** → Inspect again before reporting success. Ensure later grouped edits,
+   Upgrade and Watch respect aliases and removals. Never rewrite user source.
+
+## Delivery & Acceptance
+
+| Milestone | Required evidence |
+| --- | --- |
+| M1. Design | Review these flows against current project inspection, composition and update behavior. |
+| M2. Discovery | Exercise same-name results, registry-only entries, version filtering, offline use, cancellation, navigation and a live query. |
+| M3. Installation | Verify aliases, valid and invalid realms, first installation, generated types, configuration and reproducible locks with real tools. |
+| M4. Management | Check upgrades, downgrades, protected and last-alias removal, restore, stale plans, local edits, missing tools and interrupted operations. |
+| M5. Acceptance | Record Windows window checks, keyboard focus, Unicode paths, restart, CLI compatibility, grouped editing, Upgrade, Watch and Serve conflicts, merged revisions and CI. |
+
+Use disposable projects. Distinguish real tool runs and real windows from automated
+fixtures. Record failures and unverified checks explicitly. Publishing, provider
+migration, private registries and new public commands are outside this work.
