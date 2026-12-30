@@ -72,6 +72,8 @@ def prove(root, binary, target):
             observed = json.loads(run(project, env, binary, 'updates', '--json').stdout)
         config = project / 'rproj.toml'
         config.write_text('mode = "expert"\npackage_workflow = "wally"\npackages = [] # saved\n')
+        inactive = project / 'jest.project.json'
+        inactive.write_bytes(b'{"tree":{}}\n')
         addition = {'intent': 'Install', 'project': observed['project'], 'version': '4.0.0',
                     'local': {**entry['local'], 'package': 'evaera/promise', 'alias': 'Async',
                               'requirement': '=4.0.0', 'locked': None, 'declaration': '',
@@ -123,6 +125,7 @@ def prove(root, binary, target):
         if target != 'first' and manifest['dependencies']['Signals'] != 'sleitnick/signal@=1.5.0':
             raise RuntimeError('Another direct dependency changed')
         if (declarations != expected
+                or inactive.read_bytes() != b'{"tree":{}}\n'
                 or tomllib.loads(config.read_text())['packages'] != ['promise']
                 or '# saved' not in config.read_text() or '# concurrent save' not in config.read_text()
                 or not any((project / directory).glob('Async.lu*'))):

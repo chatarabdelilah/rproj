@@ -115,7 +115,7 @@ fn mount(input: &str, realm: &str) -> Result<String> {
     let existing = service.contains_key(key);
     if let Some(node) = service.get_mut(key) {
         ensure!(
-            node.get("$path").and_then(Value::as_str) == Some(folder),
+            node.get("$path").and_then(mount_path) == Some(folder),
             "The existing {key} mount conflicts with {folder}."
         );
         // Exclude only the verified path, so nested or duplicate mounts
@@ -221,11 +221,13 @@ pub(super) fn plan(
         edits.insert("rproj.toml".into(), updated);
     }
     for key in [ROJO, "jest.project.json"] {
-        let Some(current) = read(key)? else {
-            ensure!(key != ROJO, "Missing default.project.json");
+        if key != ROJO && project.test_runner() != Some(crate::graph::TestRunner::JestRoblox) {
             continue;
+        }
+        let Some(current) = read(key)? else {
+            anyhow::bail!("Missing active Rojo project {key}.");
         };
-        let next = matching_newlines(&current, mount(&current, realm)?);
+        let next = mount(&current, realm)?;
         if next != current {
             ensure!(
                 !project.dropped.iter().any(|v| v == key),
@@ -234,7 +236,7 @@ pub(super) fn plan(
             review
                 .changes
                 .push(format!("Add the {realm} mount in {key}."));
-            edits.insert(key.into(), next);
+            edits.insert(key.into(), matching_newlines(&current, next));
         }
     }
     if realm != "dependencies"
@@ -287,6 +289,8 @@ mod tests {
 
     #[test]
     fn server_mount_is_additive_and_development_is_never_auto_mounted() {
+        let optional = "{\r\n\"tree\":{\"ReplicatedStorage\":{\"devPackages\":{\"$path\":{\"optional\":\"DevPackages\"}}}}\n}";
+        assert_eq!(mount(optional, "dev-dependencies").unwrap(), optional);
         let input = r#"{"tree":{"$className":"DataModel","ServerScriptService":{"custom":{}}}}"#;
         assert!(mount(input, "dev-dependencies").is_err());
         let updated = mount(input, "server-dependencies").unwrap();

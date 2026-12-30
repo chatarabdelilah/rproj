@@ -8,13 +8,17 @@ use std::{
 };
 pub(super) const DIRS: [&str; 3] = ["Packages", "ServerPackages", "DevPackages"];
 
+fn mount_path(mount: &Value) -> Option<&str> {
+    mount
+        .as_str()
+        .or_else(|| mount.get("optional").and_then(Value::as_str))
+}
+
 fn mounts(value: &Value, dest: &mut BTreeSet<PathBuf>) -> Result<()> {
     if let Value::Object(fields) = value {
         if let Some(mount) = fields.get("$path") {
-            let raw = mount
-                .as_str()
-                .or_else(|| mount.get("optional").and_then(Value::as_str))
-                .context("Unsupported Rojo mount; review the project manually")?;
+            let raw =
+                mount_path(mount).context("Unsupported Rojo mount; review the project manually")?;
             let rel = Path::new(raw);
             ensure!(
                 !rel.as_os_str().is_empty()
@@ -368,29 +372,44 @@ impl PackageStage {
             edits,
         })
     }
-    pub(super) fn apply(&self, s: &Selection) -> Result<()> {
-        let project = &s.project;
-        let replay = self.folder.path().join("reviewed");
+    fn verify_inputs(&self, project: &Path, expected: &BTreeMap<String, FileState>) -> Result<()> {
         ensure!(
             identity(project, true)?.as_ref() == Some(&self.owner),
             "Project directory changed; prepare again"
         );
+        let mut source = self.source.clone();
+        if let Some(rojo) = expected.get("default.project.json") {
+            source.insert("default.project.json".into(), rojo.clone());
+        }
         ensure!(
-            source_tree(project)? == self.source && packages(project)? == self.installed,
-            "Local inputs changed; check for updates again"
+            source_tree(project)? == source,
+            "Local source changed; prepare again"
         );
-        for (name, state) in &self.files {
+        for (name, state) in expected {
             ensure!(
                 install::input_state(project, name)? == *state,
                 "{name} changed; check for updates again"
             );
         }
+        Ok(())
+    }
+
+    pub(super) fn apply(&self, s: &Selection) -> Result<()> {
+        let project = &s.project;
+        let replay = self.folder.path().join("reviewed");
+        self.verify_inputs(project, &self.files)?;
         let prepared = packages(&replay)?;
         let staging = tempfile::Builder::new()
             .prefix(".rproj-update-")
             .tempdir_in(project)?;
         copy_tree(&replay, staging.path(), &prepared)?;
+        self.verify_inputs(project, &self.files)?;
+        ensure!(
+            packages(project)? == self.installed,
+            "Local packages changed; prepare again"
+        );
         let applied = (|| -> Result<()> {
+            let mut expected_files = self.files.clone();
             for name in DIRS {
                 let path = project.join(name);
                 let original = tree(project, Path::new(name))?;
@@ -446,6 +465,12 @@ impl PackageStage {
                         "{name} changed during Apply"
                     );
                     replace(&project.join(name), &bytes, &self.files[name])?;
+                    let written = install::input_state(project, name)?;
+                    ensure!(
+                        written.content == Some(blake3::hash(&bytes).to_string()),
+                        "{name} changed after writing"
+                    );
+                    expected_files.insert(name.to_owned(), written);
                 }
                 ensure!(
                     fs::read(project.join(name))? == bytes,
@@ -456,6 +481,7 @@ impl PackageStage {
                 contents(&packages(project)?) == contents(&prepared),
                 "Installed package tree differs from review"
             );
+            self.verify_inputs(project, &expected_files)?;
             Ok(())
         })();
         if let Err(error) = applied {
