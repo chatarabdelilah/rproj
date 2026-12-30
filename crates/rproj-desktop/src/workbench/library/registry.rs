@@ -14,13 +14,12 @@ pub(super) struct Search {
     expanded: Option<usize>,
     scroll: ScrollHandle,
     guide_depth: Option<usize>,
-    bundled: Option<Bookmark>,
     version_page: usize,
 }
 
 impl Search {
     pub(super) fn trim_history(&mut self) {
-        if self.guide_depth == Some(0) {
+        if self.guide_depth == Some(1) {
             *self = Self::default();
         } else if let Some(depth) = &mut self.guide_depth {
             *depth -= 1;
@@ -83,7 +82,7 @@ impl Workbench {
         let lib = &mut self.library;
         if lib.registry.guide_depth == Some(lib.history.len()) {
             lib.registry.guide_depth = None;
-            if let Some(previous) = lib.registry.bundled.take() {
+            if let Some(previous) = lib.history.pop_back() {
                 lib.load(previous.selected, cx);
                 lib.guide_scroll.set_offset(previous.guide_offset);
                 lib.scroll
@@ -309,8 +308,13 @@ impl Workbench {
                             .label("Open guide")
                             .on_click(cx.listener(move |this, _, w, cx| {
                                 let lib = &mut this.library;
+                                // Keep ordinary navigation intact if a query edit
+                                // discards the registry results while reading a guide.
+                                lib.history.push_back(lib.bookmark(lib.rows_focus.clone()));
+                                if lib.history.len() > HISTORY_LIMIT {
+                                    lib.history.pop_front();
+                                }
                                 lib.registry.guide_depth = Some(lib.history.len());
-                                lib.registry.bundled = Some(lib.bookmark(lib.rows_focus.clone()));
                                 lib.load(EntryId::new(Kind::Package, spec.key), cx);
                                 lib.reading = true;
                                 lib.guide_focus.focus(w, cx);
@@ -336,12 +340,12 @@ mod tests {
     #[test]
     fn evicting_the_registry_bookmark_keeps_the_current_guide() {
         let mut state = super::Search {
-            guide_depth: Some(1),
+            guide_depth: Some(2),
             result: Some(Ok(Vec::new())),
             ..Default::default()
         };
         state.trim_history();
-        assert_eq!(state.guide_depth, Some(0));
+        assert_eq!(state.guide_depth, Some(1));
         state.trim_history();
         assert!(!state.visible());
     }
@@ -408,7 +412,20 @@ mod tests {
             assert!(w.find("wally-versions").visible());
             assert_eq!(view.read(cx).library.registry.version_page, 1);
             assert_eq!(view.read(cx).library.selected.key, "scribe");
-            w.click("catalog-bundled", cx);
+            w.click("wally-open-guide", cx);
+            view.update(cx, |this, cx| {
+                this.library
+                    .query
+                    .update(cx, |input, cx| input.replace_all("new query", w, cx));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(!view.read(cx).library.registry.visible());
+            w.click("catalog-back", cx);
+            assert_eq!(view.read(cx).library.selected.key, "scribe");
             w.render_frame(cx);
             assert!(w.find("catalog-panes").visible());
         })
