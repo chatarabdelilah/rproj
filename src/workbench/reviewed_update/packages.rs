@@ -483,6 +483,17 @@ impl PackageStage {
             packages(project)? == self.installed,
             "Local packages changed; prepare again"
         );
+        let targets = ["wally.toml", "sourcemap.json", "wally.lock"]
+            .into_iter()
+            .chain(self.edits.keys().map(String::as_str))
+            .collect::<Vec<_>>();
+        #[cfg(windows)]
+        let _guards = targets
+            .iter()
+            .copied()
+            .filter(|name| self.files[*name].id.is_some())
+            .map(|name| guard_original(&project.join(name), &self.files[name]))
+            .collect::<Result<Vec<_>>>()?;
         // A crash leaves the operation directory and its original files together.
         // Retain which managed paths existed before the first replacement.
         write_atomic(&staging.path().join("originals.json"), &self.files)?;
@@ -528,10 +539,7 @@ impl PackageStage {
                     move_exclusive(&staging.path().join(name), &path)?;
                 }
             }
-            for name in ["wally.toml", "sourcemap.json", "wally.lock"]
-                .into_iter()
-                .chain(self.edits.keys().map(String::as_str))
-            {
+            for &name in &targets {
                 let bytes = if let Some(edit) = self.edits.get(name) {
                     edit.as_bytes().to_vec()
                 } else {
@@ -561,6 +569,15 @@ impl PackageStage {
                 "Installed package tree differs from review"
             );
             self.verify_inputs(project, &expected_files)?;
+            for &name in &targets {
+                if self.files[name] != expected_files[name] {
+                    let backup = staging.path().join("previous-files").join(name);
+                    ensure!(
+                        file_state(&backup, false)? == self.files[name],
+                        "Displaced {name} changed. Inspect the recovery files."
+                    );
+                }
+            }
             Ok(())
         })();
         if let Err(error) = applied {

@@ -14,6 +14,26 @@ pub(super) struct FileState {
     pub content: Option<String>,
 }
 
+#[cfg(windows)]
+pub(super) fn guard_original(path: &Path, expected: &FileState) -> Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Permit rename into recovery storage while excluding writable handles.
+    const READ_DELETE: u32 = 1 | 4;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(READ_DELETE)
+        .custom_flags(OPEN_REPARSE_POINT)
+        .open(path)
+        .with_context(|| format!("Close any writer using {} and retry.", path.display()))?;
+    ensure!(
+        file_state(path, false)? == *expected,
+        "{} changed during staging.",
+        path.display()
+    );
+    Ok(file)
+}
+
 pub(super) fn file_state(path: &Path, directory: bool) -> Result<FileState> {
     let id = identity(path, directory)?;
     let content = if id.is_some() && !directory {
