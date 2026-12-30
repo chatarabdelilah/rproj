@@ -51,7 +51,7 @@ fn component(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
 }
 
-fn pair(text: &str) -> bool {
+pub(crate) fn pair(text: &str) -> bool {
     text.split_once('/')
         .is_some_and(|(a, b)| component(a) && component(b))
 }

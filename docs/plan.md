@@ -54,8 +54,9 @@ stays read-only in `rproj updates`. Desktop can [review and apply](archive/deskt
 one observed package or tool update at a time.
 
 The [Package Manager design](package-manager.md) covers public Wally discovery
-and reviewed changes in existing rproj Wally projects on Windows. The first
-milestone defines the flows and acceptance checks. Registry search comes next.
+and reviewed changes in existing rproj Wally projects on Windows. Source builds
+support [on-demand registry search](../README.md#catalog) in Catalog. Reviewed
+installation is the next milestone.
 
 ## Scope Removed
 
