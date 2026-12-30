@@ -137,7 +137,9 @@ Catalog, **Search Wally** found `evaera/promise`. Choosing version `4.0.0`
 and **Prepare review** opened the review. **Keep reviewing** left the
 lockfile and package tree absent. Confirming the installation opened
 Dependencies with `promise` expanded. The lock resolution and generated
-alias matched the review.
+alias matched the review. A later Windows check found that opening Jest
+capabilities for the first time left Catalog covering the editor. The first
+load now uses the same navigation as resuming the editor.
 
 The [worker proof](../scripts/prove-reviewed-update-worker.py) used Wally
 `0.3.2`, Rojo `7.7.0` and wally-package-types `1.6.2` on Windows. The

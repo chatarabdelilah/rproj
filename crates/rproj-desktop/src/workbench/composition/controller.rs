@@ -57,6 +57,20 @@ impl Workbench {
             self.load_composition(project, window, cx);
         }
     }
+    pub(in super::super) fn begin_composition_load(
+        &mut self,
+        project: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.composition.begin_load(project);
+        self.composition_inputs
+            .query
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.show_composition(window, cx);
+        id
+    }
+
     fn load_composition(&mut self, project: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.composition_running()
             || self.composition.teardown_uncertain
@@ -70,15 +84,7 @@ impl Workbench {
             cx.notify();
             return;
         };
-        let id = self.composition.begin_load(project.clone());
-        self.creation.visible = false;
-        self.settings.visible = false;
-        self.project_tool.visible = false;
-        self.test_args.visible = false;
-        self.upgrade.visible = false;
-        self.composition_inputs
-            .query
-            .update(cx, |input, cx| input.set_value("", window, cx));
+        let id = self.begin_composition_load(project.clone(), window, cx);
         let sender = self.sender.clone();
         std::thread::spawn(move || {
             let result = client
@@ -90,8 +96,6 @@ impl Workbench {
                 .map_err(|e| format!("{e:#}"));
             let _ = sender.send(Event::CompositionContext(id, Box::new(result)));
         });
-        self.focus_composition(window, cx);
-        cx.notify();
     }
     pub(in super::super) fn mutate_composition(
         &mut self,

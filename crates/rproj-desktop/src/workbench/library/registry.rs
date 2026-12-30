@@ -441,6 +441,11 @@ mod tests {
             w.render_frame(cx);
             assert!(w.find("edit-composition").visible());
             assert!(w.try_find("wally-install-3.20.1").is_none());
+            view.update(cx, |this, cx| {
+                this.begin_composition_load(this.project.clone().unwrap(), w, cx);
+                assert!(this.composition.visible);
+                assert!(!this.library.visible);
+            });
         })
         .unwrap();
     }
