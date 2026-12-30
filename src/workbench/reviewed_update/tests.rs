@@ -58,7 +58,60 @@ fn linked_or_external_mounts_refuse_preparation() {
         r#"{"tree":{"Workspace":{"$path":"../outside"}}}"#,
     )
     .unwrap();
-    assert!(packages::source_tree(dir.path()).is_err());
+    assert!(packages::source_tree(dir.path(), false).is_err());
+}
+
+#[test]
+#[cfg(windows)]
+fn originals_exclude_open_writers_even_after_rename() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let project = tempfile::tempdir().unwrap();
+    let path = project.path().join("rproj.toml");
+    let backup = project.path().join("previous-files/rproj.toml");
+    fs::write(&path, "original").unwrap();
+    let state = file_state(&path, false).unwrap();
+    let write = |target: &Path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .share_mode(7)
+            .open(target)
+    };
+    let editor = write(&path).unwrap();
+    assert!(guard_original(&path, &state).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    drop(editor);
+    let guard = guard_original(&path, &state).unwrap();
+    replace_preserving(&path, b"reviewed", &state, &backup).unwrap();
+    assert!(write(&backup).is_err());
+    assert_eq!(file_state(&backup, false).unwrap(), state);
+    drop(guard);
+    assert!(write(&backup).is_ok());
+}
+
+#[test]
+fn replacement_keeps_the_first_original_if_a_later_write_is_blocked() {
+    let project = tempfile::tempdir().unwrap();
+    let path = project.path().join("rproj.toml");
+    let backup = project.path().join("previous-files/rproj.toml");
+    fs::write(&path, "original").unwrap();
+    let original = file_state(&path, false).unwrap();
+    replace_preserving(&path, b"reviewed", &original, &backup).unwrap();
+    assert!(replace_preserving(&path, b"stale", &original, &backup).is_err());
+    assert_eq!(fs::read_to_string(backup).unwrap(), "original");
+    assert_eq!(fs::read_to_string(path).unwrap(), "reviewed");
+}
+
+#[test]
+fn active_jest_sources_participate_in_overlap_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("default.project.json"), r#"{"tree":{}}"#).unwrap();
+    fs::write(
+        dir.path().join("jest.project.json"),
+        r#"{"tree":{"custom":{"$path":"wally.toml"}}}"#,
+    )
+    .unwrap();
+    assert!(packages::source_tree(dir.path(), false).is_ok());
+    assert!(packages::source_tree(dir.path(), true).is_err());
 }
 
 #[cfg(windows)]

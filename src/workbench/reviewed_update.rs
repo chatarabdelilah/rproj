@@ -479,11 +479,23 @@ fn prepare(s: &Selection) -> Result<(Plan, Stage, Programs)> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
         "Unsupported alias for reviewed update"
     );
-    let entry = crate::commands::updates::collect_selected(&s.project, &s.local)?;
-    ensure!(
-        choices(&s.project, &entry).contains(s),
-        "Discovery is stale or unavailable; check for updates again"
-    );
+    match s.intent {
+        Intent::Update => {
+            let entry = crate::commands::updates::collect_selected(&s.project, &s.local)?;
+            ensure!(
+                choices(&s.project, &entry).contains(s),
+                "Discovery is stale or unavailable; check for updates again"
+            );
+        }
+        Intent::Install => {
+            let source = s.local.source().map_err(anyhow::Error::msg)?;
+            ensure!(
+                crate::commands::updates::release_lookup()(&source)?
+                    .contains(&semver::Version::parse(&s.version)?),
+                "The selected version is unavailable in the public Wally index."
+            );
+        }
+    }
     let programs = Programs::capture(s)?;
     let owner = identity(&s.project, true)?.context("Missing project")?;
     let mut plan = Plan {

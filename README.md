@@ -371,6 +371,21 @@ a full `scope/name` to see stable versions. A matching guide and project aliases
 appear when available. Choose **Bundled guides** to return to offline browsing.
 Searching does not install packages.
 
+To add a package in an existing rproj Wally project, open **Dependencies**,
+choose **Add package** and search Wally. Expand the full package name and
+choose **Install** beside a stable version. Check the alias and placement.
+New installs reserve bundled aliases for their matching packages, ignoring
+letter case. Use a distinct alias for a fork. Existing fork pins keep their
+aliases. For test packages such as Jest, choose **Edit packages & capabilities**.
+Development packages require an existing compatible `DevPackages` mount.
+Check which clients can access that mount before continuing.
+
+Choose **Prepare review** to download and verify the package in temporary
+storage. Check the exact pin, lock changes, generated files and any proposed
+project or CI changes. Confirm only after reviewing the package source. Stop
+Watch and Serve before applying. Desktop returns to the installed alias in
+**Dependencies**. These changes are available in Windows source builds.
+
 Expand a recognized package in **Dependencies** and choose **View in Catalog**.
 Use **Copy** for the plain Luau example. Adjust imports for the aliases and realms
 in `wally.toml`. **Dependencies** returns to the expanded package from any related guide.

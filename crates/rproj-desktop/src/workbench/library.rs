@@ -269,6 +269,7 @@ impl Workbench {
         self.creation.visible = false;
         self.source.visible = false;
         self.library.visible = true;
+        self.package_editor = None;
         self.library.registry = registry::Search::default();
         self.library.origin = None;
         self.library.reading = false;
@@ -312,6 +313,15 @@ impl Workbench {
     }
 
     fn catalog_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.package_editor.take().is_some() {
+            self.library
+                .query
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+            cx.notify();
+            return;
+        }
         if self.registry_back(window, cx) {
             return;
         }

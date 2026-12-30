@@ -2,7 +2,7 @@ use super::*;
 use gpui_kit::component::{button::*, dialog::DialogFooter};
 use rproj_core::updates::{
     Entry,
-    review::{Action, Plan, Selection, State, choices},
+    review::{Action, Intent, Plan, Selection, State, choices},
 };
 #[cfg(test)]
 mod tests;
@@ -22,6 +22,9 @@ pub(in super::super) struct ReviewSession {
 
 impl Workbench {
     fn observed_selection(&self, s: &Selection) -> bool {
+        if s.intent != Intent::Update {
+            return self.current_package_request(s);
+        }
         if self.project.as_ref() != Some(&s.project) || self.section != Section::Updates {
             return false;
         }
@@ -162,6 +165,17 @@ impl Workbench {
                 })),
             );
         }
+        panel
+            .child(self.review_controls(selected, cx))
+            .into_any_element()
+    }
+
+    pub(in super::super) fn review_controls(
+        &self,
+        selected: Selection,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut panel = div().v_flex().gap_2();
         if let Some(plan) = self
             .updates
             .apply
@@ -223,7 +237,11 @@ impl Workbench {
             let enabled = self.can_apply_update(plan);
             panel = panel.child(
                 Button::new("apply-reviewed-update")
-                    .label("Apply update…")
+                    .label(if selected.intent == Intent::Install {
+                        "Install…"
+                    } else {
+                        "Apply update…"
+                    })
                     .disabled(!enabled)
                     .on_click(cx.listener(|this, _, w, cx| this.confirm_reviewed_update(w, cx))),
             );
@@ -302,10 +320,14 @@ impl Workbench {
             let (keep, apply, dismiss) = (entity.clone(), entity.clone(), entity.clone());
             let p = plan.clone();
             dialog
-                .title("Apply reviewed update?")
+                .title(if p.selection.intent == Intent::Install {
+                    "Install reviewed package?"
+                } else {
+                    "Apply reviewed update?"
+                })
                 .child(format!(
                     "{} · {} → {}. {} reviewed changes and operations. {}",
-                    p.selection.project.display(),
+                    overview::display_path(&p.selection.project),
                     p.selection.local.alias(),
                     p.selection.version,
                     p.changes.len(),
@@ -325,7 +347,11 @@ impl Workbench {
                         )
                         .child(
                             Button::new("update-confirm")
-                                .label("Apply update")
+                                .label(if p.selection.intent == Intent::Install {
+                                    "Install"
+                                } else {
+                                    "Apply update"
+                                })
                                 .on_click(move |_, w, cx| {
                                     w.close_dialog(cx);
                                     let _ = apply.update(cx, |this, cx| {
@@ -406,6 +432,10 @@ impl Workbench {
             self.operations.summary()
         ));
         self.activity.set_origin(None);
+        if applying && outcome.is_ok() && self.current_package_request(&s) {
+            self.navigate(Section::Dependencies);
+            self.selected_package = Some(key(&s.local));
+        }
         if applying || outcome.is_err() {
             if let Some(project) = self.updates.projects.get_mut(&s.project) {
                 let message = outcome.as_ref().err().cloned().unwrap_or_else(|| {

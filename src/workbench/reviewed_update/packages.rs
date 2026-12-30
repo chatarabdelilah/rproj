@@ -1,4 +1,6 @@
 use super::*;
+mod install;
+use crate::steps::wally;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -6,13 +8,17 @@ use std::{
 };
 pub(super) const DIRS: [&str; 3] = ["Packages", "ServerPackages", "DevPackages"];
 
+fn mount_path(mount: &Value) -> Option<&str> {
+    mount
+        .as_str()
+        .or_else(|| mount.get("optional").and_then(Value::as_str))
+}
+
 fn mounts(value: &Value, dest: &mut BTreeSet<PathBuf>) -> Result<()> {
     if let Value::Object(fields) = value {
         if let Some(mount) = fields.get("$path") {
-            let raw = mount
-                .as_str()
-                .or_else(|| mount.get("optional").and_then(Value::as_str))
-                .context("Unsupported Rojo mount; review the project manually")?;
+            let raw =
+                mount_path(mount).context("Unsupported Rojo mount; review the project manually")?;
             let rel = Path::new(raw);
             ensure!(
                 !rel.as_os_str().is_empty()
@@ -30,15 +36,40 @@ fn mounts(value: &Value, dest: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn source_tree(project: &Path) -> Result<Tree> {
+pub(super) fn source_tree(project: &Path, with_jest: bool) -> Result<Tree> {
     let mut entries = Tree::new();
-    let config = text(&project.join("default.project.json"))?;
-    let json: Value = serde_json::from_str(&config)
-        .context("Cannot safely stage this Rojo project description")?;
     let mut paths = BTreeSet::new();
-    mounts(json.get("tree").context("Missing Rojo tree")?, &mut paths)?;
+    for name in ["default.project.json", "jest.project.json"]
+        .into_iter()
+        .take(if with_jest { 2 } else { 1 })
+    {
+        let config = text(&project.join(name))?;
+        let json = install::project_document(&config)
+            .context("Cannot safely stage this Rojo project description")?;
+        mounts(json.get("tree").context("Missing Rojo tree")?, &mut paths)?;
+    }
     for rel in paths {
-        if DIRS.iter().any(|name| rel.starts_with(name)) {
+        let normalized = rel.to_string_lossy().replace('\\', "/");
+        ensure!(
+            ![
+                "wally.toml",
+                "wally.lock",
+                "sourcemap.json",
+                "rproj.toml",
+                ".github/workflows/ci.yml"
+            ]
+            .iter()
+            .any(|name| normalized.eq_ignore_ascii_case(name)),
+            "Rojo mounts {normalized} as source. Resolve this overlap before changing packages."
+        );
+        if rel.components().next().is_some_and(|part| {
+            DIRS.iter().any(|name| {
+                part.as_os_str()
+                    .to_string_lossy()
+                    .trim_end_matches([' ', '.'])
+                    .eq_ignore_ascii_case(name)
+            })
+        }) {
             continue;
         }
         for ancestor in rel
@@ -145,6 +176,7 @@ pub(super) struct PackageStage {
     source: Tree,
     installed: Tree,
     files: BTreeMap<String, FileState>,
+    edits: BTreeMap<String, String>,
 }
 impl PackageStage {
     pub(super) fn prepare(s: &Selection, pending: &mut Plan, programs: &Programs) -> Result<Self> {
@@ -159,31 +191,114 @@ impl PackageStage {
         else {
             anyhow::bail!("Expected a resolved package");
         };
-        let files = ["wally.toml", "wally.lock", "sourcemap.json"]
+        let mut files = ["wally.toml", "wally.lock", "sourcemap.json"]
             .into_iter()
             .map(|n| Ok((n.to_string(), file_state(&project.join(n), false)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let source = source_tree(project)?;
         let installed = packages(project)?;
         let manifest = text(&project.join("wally.toml"))?;
         let config: toml::Value = toml::from_str(&manifest)?;
-        let lock = text(&project.join("wally.lock"))?;
+        let adding = s.intent == Intent::Install;
+        let empty = ["dependencies", "server-dependencies", "dev-dependencies"]
+            .iter()
+            .all(|section| {
+                config
+                    .get(*section)
+                    .is_none_or(|v| v.as_table().is_some_and(toml::Table::is_empty))
+            });
+        let first_install = adding && empty && files["wally.lock"].id.is_none();
+        let lock = if first_install {
+            String::new()
+        } else {
+            let current = text(&project.join("wally.lock"))?;
+            graph(&current, &config).context("Cannot verify the existing wally.lock")?;
+            current
+        };
         let folder = tempfile::tempdir()?;
-        let exact = edit(
-            &manifest,
-            realm,
-            alias,
-            declaration,
-            &format!("{package}@={}", s.version),
-        )?;
-        let reviewed = edit(&manifest, realm, alias, declaration, &s.declaration()?)?;
+        let exact = if adding {
+            wally::add_declaration(&manifest, realm, alias, &s.declaration()?)?
+        } else {
+            edit(
+                &manifest,
+                realm,
+                alias,
+                declaration,
+                &format!("{package}@={}", s.version),
+            )?
+        };
+        let reviewed = if adding {
+            exact.clone()
+        } else {
+            edit(&manifest, realm, alias, declaration, &s.declaration()?)?
+        };
+        let edits = if adding {
+            install::plan(s, &config, &reviewed, &mut files, pending)?
+        } else {
+            BTreeMap::new()
+        };
+        let source = source_tree(project, files.contains_key("jest.project.json"))?;
+        for (name, value) in edits
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .chain([("wally.toml", &reviewed)])
+        {
+            ensure!(
+                value.len() as u64 <= rproj_core::creation::protocol::IPC_LIMIT,
+                "The proposed {name} exceeds the review size limit."
+            );
+        }
+        for path in source.keys() {
+            let mounted = path.to_string_lossy().replace('\\', "/");
+            for name in ["wally.toml", "wally.lock", "sourcemap.json"]
+                .into_iter()
+                .chain(edits.keys().map(String::as_str))
+            {
+                ensure!(
+                    name == "default.project.json" || !mounted.eq_ignore_ascii_case(name),
+                    "Rojo mounts {name} as source. Resolve this overlap before changing packages."
+                );
+            }
+        }
         let install = |name: &str, decl: &str, lock: &str| -> Result<PathBuf> {
             let dir = folder.path().join(name);
             fs::create_dir(&dir)?;
             copy_tree(project, &dir, &source)?;
             fs::write(dir.join("wally.toml"), decl)?;
-            fs::write(dir.join("wally.lock"), lock)?;
+            if !lock.is_empty() {
+                fs::write(dir.join("wally.lock"), lock)?;
+            }
+            if name != "old"
+                && let Some(rojo) = edits.get("default.project.json")
+            {
+                fs::write(dir.join("default.project.json"), rojo)?;
+            }
             programs.run("wally", &dir, &["install"])?;
+            wally::ensure_sync_mounts(&dir, "default.project.json")?;
+            let jest = "jest.project.json";
+            if let Some(expected) = files.get(jest) {
+                let original = text(&project.join(jest))?;
+                ensure!(
+                    expected.content == Some(blake3::hash(original.as_bytes()).to_string()),
+                    "Jest project changed during staging"
+                );
+                let proposed = if name == "old" {
+                    &original
+                } else {
+                    edits.get(jest).unwrap_or(&original)
+                };
+                fs::write(dir.join(jest), proposed)?;
+                wally::ensure_sync_mounts(&dir, jest)?;
+                programs
+                    .run(
+                        "rojo",
+                        &dir,
+                        &["sourcemap", jest, "--output", "sourcemap.json"],
+                    )
+                    .context("Rojo could not validate jest.project.json")?;
+                if adding && name != "old" && realm == "server-dependencies" {
+                    install::verify_server(&dir, alias)?;
+                }
+            }
             programs.run(
                 "rojo",
                 &dir,
@@ -194,12 +309,27 @@ impl PackageStage {
                     "sourcemap.json",
                 ],
             )?;
+            if adding && name != "old" && realm == "server-dependencies" {
+                install::verify_server(&dir, alias)?;
+            }
             let mut args = vec!["-s", "sourcemap.json"];
-            args.extend(DIRS.into_iter().filter(|d| dir.join(d).is_dir()));
-            programs.run("wally-package-types", &dir, &args)?;
+            // Rojo requires even empty mounts. Only populated Wally trees
+            // have generated links to retype.
+            args.extend(
+                DIRS.into_iter()
+                    .filter(|d| dir.join(d).join("_Index").is_dir()),
+            );
+            if args.len() > 2 {
+                programs.run("wally-package-types", &dir, &args)?;
+            }
             Ok(dir)
         };
         let baseline = install("old", &manifest, &lock)?;
+        let lock = if first_install {
+            text(&baseline.join("wally.lock"))?
+        } else {
+            lock
+        };
         ensure!(
             graph(&text(&baseline.join("wally.lock"))?, &config)? == graph(&lock, &config)?,
             "Current Wally lock cannot be reproduced"
@@ -258,7 +388,10 @@ impl PackageStage {
             }
         }
         ensure!(
-            realms.keys().eq(before.keys()) && realms.keys().eq(after.keys()),
+            realms.keys().eq(before.keys())
+                && realms
+                    .keys()
+                    .eq(after.keys().filter(|key| !adding || *key != alias)),
             "Direct declarations do not match the lockfile root"
         );
         ensure!(
@@ -275,10 +408,17 @@ impl PackageStage {
                 ));
             }
         }
-        pending.changes.push(format!(
-            "wally.toml [{realm}] {alias}: {declaration} → {}",
-            s.declaration()?
-        ));
+        pending.changes.push(if adding {
+            format!(
+                "Add {alias} = \"{}\" to wally.toml [{realm}].",
+                s.declaration()?
+            )
+        } else {
+            format!(
+                "wally.toml [{realm}] {alias}: {declaration} → {}",
+                s.declaration()?
+            )
+        });
         pending.changes.extend(
             old_graph
                 .difference(&new_graph)
@@ -292,6 +432,7 @@ impl PackageStage {
         pending.changes.push("Rebuild installed package directories, typed links and sourcemap.json; preparation downloads public packages.".into());
         pending.inputs = digest(&(&pending.inputs, &source, &installed, &files))?;
         pending.outputs = digest(&(
+            &edits,
             reviewed,
             new_lock,
             contents(&replayed),
@@ -303,31 +444,61 @@ impl PackageStage {
             source,
             installed,
             files,
+            edits,
         })
     }
-    pub(super) fn apply(&self, s: &Selection) -> Result<()> {
-        let project = &s.project;
-        let replay = self.folder.path().join("reviewed");
+    fn verify_inputs(&self, project: &Path, expected: &BTreeMap<String, FileState>) -> Result<()> {
         ensure!(
             identity(project, true)?.as_ref() == Some(&self.owner),
             "Project directory changed; prepare again"
         );
+        let mut source = self.source.clone();
+        if let Some(rojo) = expected.get("default.project.json") {
+            source.insert("default.project.json".into(), rojo.clone());
+        }
         ensure!(
-            source_tree(project)? == self.source && packages(project)? == self.installed,
-            "Local inputs changed; check for updates again"
+            source_tree(project, expected.contains_key("jest.project.json"))? == source,
+            "Local source changed; prepare again"
         );
-        for (name, state) in &self.files {
+        for (name, state) in expected {
             ensure!(
-                file_state(&project.join(name), false)? == *state,
+                install::input_state(project, name)? == *state,
                 "{name} changed; check for updates again"
             );
         }
+        Ok(())
+    }
+
+    pub(super) fn apply(&self, s: &Selection) -> Result<()> {
+        let project = &s.project;
+        let replay = self.folder.path().join("reviewed");
+        self.verify_inputs(project, &self.files)?;
         let prepared = packages(&replay)?;
         let staging = tempfile::Builder::new()
             .prefix(".rproj-update-")
             .tempdir_in(project)?;
         copy_tree(&replay, staging.path(), &prepared)?;
+        self.verify_inputs(project, &self.files)?;
+        ensure!(
+            packages(project)? == self.installed,
+            "Local packages changed; prepare again"
+        );
+        let targets = ["wally.toml", "sourcemap.json", "wally.lock"]
+            .into_iter()
+            .chain(self.edits.keys().map(String::as_str))
+            .collect::<Vec<_>>();
+        #[cfg(windows)]
+        let _guards = targets
+            .iter()
+            .copied()
+            .filter(|name| self.files[*name].id.is_some())
+            .map(|name| guard_original(&project.join(name), &self.files[name]))
+            .collect::<Result<Vec<_>>>()?;
+        // A crash leaves the operation directory and its original files together.
+        // Retain which managed paths existed before the first replacement.
+        write_atomic(&staging.path().join("originals.json"), &self.files)?;
         let applied = (|| -> Result<()> {
+            let mut expected_files = self.files.clone();
             for name in DIRS {
                 let path = project.join(name);
                 let original = tree(project, Path::new(name))?;
@@ -368,10 +539,25 @@ impl PackageStage {
                     move_exclusive(&staging.path().join(name), &path)?;
                 }
             }
-            for name in ["wally.toml", "sourcemap.json", "wally.lock"] {
-                let bytes = fs::read(replay.join(name))?;
+            for &name in &targets {
+                let bytes = if let Some(edit) = self.edits.get(name) {
+                    edit.as_bytes().to_vec()
+                } else {
+                    fs::read(replay.join(name))?
+                };
                 if self.files[name].content != Some(blake3::hash(&bytes).to_string()) {
-                    replace(&project.join(name), &bytes, &self.files[name])?;
+                    ensure!(
+                        install::input_state(project, name)? == self.files[name],
+                        "{name} changed during Apply"
+                    );
+                    let backup = staging.path().join("previous-files").join(name);
+                    replace_preserving(&project.join(name), &bytes, &self.files[name], &backup)?;
+                    let written = install::input_state(project, name)?;
+                    ensure!(
+                        written.content == Some(blake3::hash(&bytes).to_string()),
+                        "{name} changed after writing"
+                    );
+                    expected_files.insert(name.to_owned(), written);
                 }
                 ensure!(
                     fs::read(project.join(name))? == bytes,
@@ -382,6 +568,16 @@ impl PackageStage {
                 contents(&packages(project)?) == contents(&prepared),
                 "Installed package tree differs from review"
             );
+            self.verify_inputs(project, &expected_files)?;
+            for &name in &targets {
+                if self.files[name] != expected_files[name] {
+                    let backup = staging.path().join("previous-files").join(name);
+                    ensure!(
+                        file_state(&backup, false)? == self.files[name],
+                        "Displaced {name} changed. Inspect the recovery files."
+                    );
+                }
+            }
             Ok(())
         })();
         if let Err(error) = applied {

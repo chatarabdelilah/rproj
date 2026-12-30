@@ -14,6 +14,26 @@ pub(super) struct FileState {
     pub content: Option<String>,
 }
 
+#[cfg(windows)]
+pub(super) fn guard_original(path: &Path, expected: &FileState) -> Result<fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // Permit rename into recovery storage while excluding writable handles.
+    const READ_DELETE: u32 = 1 | 4;
+    const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(READ_DELETE)
+        .custom_flags(OPEN_REPARSE_POINT)
+        .open(path)
+        .with_context(|| format!("Close any writer using {} and retry.", path.display()))?;
+    ensure!(
+        file_state(path, false)? == *expected,
+        "{} changed during staging.",
+        path.display()
+    );
+    Ok(file)
+}
+
 pub(super) fn file_state(path: &Path, directory: bool) -> Result<FileState> {
     let id = identity(path, directory)?;
     let content = if id.is_some() && !directory {
@@ -80,6 +100,27 @@ pub(super) fn digest(value: &impl serde::Serialize) -> Result<String> {
 }
 
 pub(super) fn replace(path: &Path, bytes: &[u8], expected: &FileState) -> Result<()> {
+    let recovery = tempfile::Builder::new()
+        .prefix(".rproj-original-")
+        .tempdir_in(path.parent().context("Missing parent")?)?;
+    let backup = recovery
+        .path()
+        .join(path.file_name().context("Missing filename")?);
+    let result = replace_preserving(path, bytes, expected, &backup);
+    if result.is_err() && backup.try_exists().unwrap_or(true) {
+        let kept = recovery.keep();
+        return result
+            .with_context(|| format!("Displaced original retained in {}", kept.display()));
+    }
+    result
+}
+
+pub(super) fn replace_preserving(
+    path: &Path,
+    bytes: &[u8],
+    expected: &FileState,
+    backup: &Path,
+) -> Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().context("Missing parent")?)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
@@ -93,16 +134,11 @@ pub(super) fn replace(path: &Path, bytes: &[u8], expected: &FileState) -> Result
         path.display()
     );
     if expected.id.is_some() {
-        let recovery = tempfile::Builder::new()
-            .prefix(".rproj-original-")
-            .tempdir_in(path.parent().context("Missing parent")?)?;
-        let backup = recovery
-            .path()
-            .join(path.file_name().context("Missing filename")?);
-        fs::rename(path, &backup)?;
+        fs::create_dir_all(backup.parent().context("Missing recovery parent")?)?;
+        fs::rename(path, backup)?;
         let result = (|| -> Result<()> {
             ensure!(
-                file_state(&backup, false)? == *expected,
+                file_state(backup, false)? == *expected,
                 "Original changed during replacement"
             );
             tmp.persist_noclobber(path).map_err(|e| e.error)?;
@@ -110,12 +146,10 @@ pub(super) fn replace(path: &Path, bytes: &[u8], expected: &FileState) -> Result
         })();
         if let Err(error) = result {
             #[cfg(windows)]
-            if move_exclusive(&backup, path).is_ok() {
+            if move_exclusive(backup, path).is_ok() {
                 return Err(error).context("Original restored");
             }
-            let kept = recovery.keep();
-            return Err(error)
-                .with_context(|| format!("Displaced original retained in {}", kept.display()));
+            return Err(error);
         }
     } else {
         tmp.persist_noclobber(path).map_err(|e| e.error)?;

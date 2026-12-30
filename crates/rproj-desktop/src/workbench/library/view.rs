@@ -98,35 +98,42 @@ impl Workbench {
                 }
             }))
             .child(header.child(self.app_settings_entry(cx)))
-            .when(library.registry.visible(), |v| {
-                v.child(self.registry_results(cx))
+            .when(self.package_editor.is_some(), |v| {
+                v.child(self.package_editor_view(cx))
             })
-            .when(!library.registry.visible(), |v| {
-                v.child(
-                    div()
-                        .id("catalog-panes")
-                        .role(Role::Group)
-                        .aria_label(if !compact {
-                            "Adjacent catalog panes"
-                        } else if library.reading {
-                            "Catalog reader"
-                        } else {
-                            "Catalog results"
-                        })
-                        .test_support()
-                        .h_flex()
-                        .items_stretch()
-                        .flex_1()
-                        .min_h(px(if compact { 248. } else { 360. }))
-                        .min_w_0()
-                        .when(!compact || !library.reading, |v| {
-                            v.child(self.catalog_results(compact, cx))
-                        })
-                        .when(!compact || library.reading, |v| {
-                            v.child(self.catalog_guide(compact, cx))
-                        }),
-                )
-            })
+            .when(
+                self.package_editor.is_none() && library.registry.visible(),
+                |v| v.child(self.registry_results(cx)),
+            )
+            .when(
+                self.package_editor.is_none() && !library.registry.visible(),
+                |v| {
+                    v.child(
+                        div()
+                            .id("catalog-panes")
+                            .role(Role::Group)
+                            .aria_label(if !compact {
+                                "Adjacent catalog panes"
+                            } else if library.reading {
+                                "Catalog reader"
+                            } else {
+                                "Catalog results"
+                            })
+                            .test_support()
+                            .h_flex()
+                            .items_stretch()
+                            .flex_1()
+                            .min_h(px(if compact { 248. } else { 360. }))
+                            .min_w_0()
+                            .when(!compact || !library.reading, |v| {
+                                v.child(self.catalog_results(compact, cx))
+                            })
+                            .when(!compact || library.reading, |v| {
+                                v.child(self.catalog_guide(compact, cx))
+                            }),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -417,6 +424,22 @@ impl Workbench {
                                 ),
                             ),
                     )
+                    .when_some(package_source(entry), |v, name| {
+                        v.child(
+                            Button::new("catalog-find-versions")
+                                .label("Find versions on Wally")
+                                .disabled(library.registry_request.is_some())
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.library.query_text = name.to_owned();
+                                    this.library
+                                        .query
+                                        .update(cx, |field, cx| field.replace_all(name, w, cx));
+                                    this.library.filter();
+                                    this.search_registry(cx);
+                                    this.library.query.read(cx).focus_handle(cx).focus(w, cx);
+                                })),
+                        )
+                    })
                     .children(guide.links.iter().enumerate().map(|(index, link)| {
                         let id = entry.id.clone();
                         Button::new(SharedString::from(format!("catalog-doc-{index}")))

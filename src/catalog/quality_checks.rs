@@ -199,14 +199,18 @@ pub fn render_check(selected_tools: &[String], has_tests: bool) -> Option<String
 /// project from the moment it was written; it went unnoticed because
 /// Windows resolves the mapped `packages` to wally's `Packages` anyway and
 /// nobody had run the gate on the Linux runner.
-fn wally_ci_steps(has_server_packages: bool, runner: Option<TestRunner>) -> String {
+fn wally_ci_steps(
+    has_server_packages: bool,
+    has_dev_packages: bool,
+    runner: Option<TestRunner>,
+) -> String {
     // Naming a directory that doesn't exist is an error, and ServerPackages/
     // only exists when something server-realm was selected.
     let mut dirs = vec!["Packages"];
     if has_server_packages {
         dirs.push("ServerPackages");
     }
-    if runner == Some(TestRunner::JestRoblox) {
+    if has_dev_packages || runner == Some(TestRunner::JestRoblox) {
         dirs.push("DevPackages");
     }
     let dirs = dirs.join(" ");
@@ -238,8 +242,47 @@ pub fn ci_workflow(
     runner: Option<TestRunner>,
     backend: crate::graph::JestBackend,
 ) -> String {
+    render_ci(workflow, has_server_packages, false, runner, backend)
+}
+
+pub(crate) fn project_ci(
+    project: &crate::graph::ProjectGraph,
+    manifest: &toml::Value,
+) -> anyhow::Result<String> {
+    let active = |section: &str| -> anyhow::Result<bool> {
+        let Some(value) = manifest.get(section) else {
+            return Ok(false);
+        };
+        let table = value.as_table().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Expected [{section}] to be a table in wally.toml. Repair it before generating CI."
+            )
+        })?;
+        anyhow::ensure!(
+            table.values().all(toml::Value::is_str),
+            "Expected string declarations in wally.toml [{section}]. Review this layout before generating CI."
+        );
+        Ok(!table.is_empty())
+    };
+    active("dependencies")?;
+    Ok(render_ci(
+        project.package_workflow,
+        active("server-dependencies")?,
+        active("dev-dependencies")?,
+        project.test_runner(),
+        project.jest_backend(),
+    ))
+}
+
+fn render_ci(
+    workflow: PackageWorkflow,
+    has_server_packages: bool,
+    has_dev_packages: bool,
+    runner: Option<TestRunner>,
+    backend: crate::graph::JestBackend,
+) -> String {
     let install = match workflow {
-        PackageWorkflow::Wally => wally_ci_steps(has_server_packages, runner),
+        PackageWorkflow::Wally => wally_ci_steps(has_server_packages, has_dev_packages, runner),
         // Submodules arrive with the checkout, and a project with no
         // dependency manager has nothing to install in the first place.
         PackageWorkflow::None => String::new(),
@@ -304,6 +347,28 @@ jobs:
 mod tests {
     use super::*;
     use std::{path::PathBuf, process::Command};
+
+    #[test]
+    fn project_ci_distinguishes_missing_realms_from_malformed_tables() {
+        let project = toml::from_str("mode='expert'\npackage_workflow='wally'").unwrap();
+        let render = |text: &str| project_ci(&project, &toml::from_str(text).unwrap());
+        assert!(render("").is_ok());
+        assert!(
+            render("[server-dependencies]\nSave='sample/store@1.0.0'")
+                .unwrap()
+                .contains("ServerPackages")
+        );
+        for realm in ["dependencies", "server-dependencies", "dev-dependencies"] {
+            for value in ["[]", "false", "{ Broken = 3 }"] {
+                assert!(
+                    render(&format!("{realm} = {value}"))
+                        .unwrap_err()
+                        .to_string()
+                        .contains(realm)
+                );
+            }
+        }
+    }
 
     fn bash() -> PathBuf {
         if cfg!(windows) {
