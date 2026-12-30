@@ -245,20 +245,33 @@ pub fn ci_workflow(
     render_ci(workflow, has_server_packages, false, runner, backend)
 }
 
-pub(crate) fn project_ci(project: &crate::graph::ProjectGraph, manifest: &toml::Value) -> String {
-    let active = |section: &str| {
-        manifest
-            .get(section)
-            .and_then(toml::Value::as_table)
-            .is_some_and(|t| !t.is_empty())
+pub(crate) fn project_ci(
+    project: &crate::graph::ProjectGraph,
+    manifest: &toml::Value,
+) -> anyhow::Result<String> {
+    let active = |section: &str| -> anyhow::Result<bool> {
+        let Some(value) = manifest.get(section) else {
+            return Ok(false);
+        };
+        let table = value.as_table().ok_or_else(|| {
+            anyhow::anyhow!(
+                "Expected [{section}] to be a table in wally.toml. Repair it before generating CI."
+            )
+        })?;
+        anyhow::ensure!(
+            table.values().all(toml::Value::is_str),
+            "Expected string declarations in wally.toml [{section}]. Review this layout before generating CI."
+        );
+        Ok(!table.is_empty())
     };
-    render_ci(
+    active("dependencies")?;
+    Ok(render_ci(
         project.package_workflow,
-        active("server-dependencies"),
-        active("dev-dependencies"),
+        active("server-dependencies")?,
+        active("dev-dependencies")?,
         project.test_runner(),
         project.jest_backend(),
-    )
+    ))
 }
 
 fn render_ci(
@@ -334,6 +347,28 @@ jobs:
 mod tests {
     use super::*;
     use std::{path::PathBuf, process::Command};
+
+    #[test]
+    fn project_ci_distinguishes_missing_realms_from_malformed_tables() {
+        let project = toml::from_str("mode='expert'\npackage_workflow='wally'").unwrap();
+        let render = |text: &str| project_ci(&project, &toml::from_str(text).unwrap());
+        assert!(render("").is_ok());
+        assert!(
+            render("[server-dependencies]\nSave='sample/store@1.0.0'")
+                .unwrap()
+                .contains("ServerPackages")
+        );
+        for realm in ["dependencies", "server-dependencies", "dev-dependencies"] {
+            for value in ["[]", "false", "{ Broken = 3 }"] {
+                assert!(
+                    render(&format!("{realm} = {value}"))
+                        .unwrap_err()
+                        .to_string()
+                        .contains(realm)
+                );
+            }
+        }
+    }
 
     fn bash() -> PathBuf {
         if cfg!(windows) {

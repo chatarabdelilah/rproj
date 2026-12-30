@@ -282,14 +282,12 @@ pub(super) fn plan(
         && let Some(current) = read(CI)?
     {
         let render = |manifest| {
-            matching_newlines(
-                &current,
-                crate::catalog::quality_checks::project_ci(&project, manifest),
-            )
+            crate::catalog::quality_checks::project_ci(&project, manifest)
+                .map(|workflow| matching_newlines(&current, workflow))
         };
         let updated = toml::from_str(updated_manifest)?;
-        let next = render(&updated);
-        if current == render(config) && current != next {
+        let next = render(&updated)?;
+        if current == render(config)? && current != next {
             review.changes.push(format!(
                 "Update the package directories for type generation in {CI}."
             ));

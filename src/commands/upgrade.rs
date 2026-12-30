@@ -585,7 +585,7 @@ fn plan_for(
                 crate::catalog::quality_checks::project_ci(
                     project,
                     &toml::from_str(&manifest).context("Cannot read Wally realms for CI.")?,
-                )
+                )?
             } else {
                 ci_workflow(
                     workflow,
