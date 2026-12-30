@@ -121,7 +121,10 @@ fn merge_selected_contents(existing: &str, selected: &[String]) -> Result<String
         };
         let existing_sections = dependency_sections(&manifest, alias);
         match existing_sections.as_slice() {
-            [] => insert_dependency(&mut lines, section, alias, spec.source),
+            [] => {
+                ensure_unique_alias(&manifest, alias)?;
+                insert_dependency(&mut lines, section, alias, spec.source);
+            }
             [existing] if *existing == section => {
                 anyhow::ensure!(
                     !alias_collision(&manifest, spec),
@@ -189,6 +192,19 @@ fn has_source(manifest: &toml::Value, spec: &wally_packages::PackageSpec) -> boo
     })
 }
 
+fn ensure_unique_alias(manifest: &toml::Value, alias: &str) -> Result<()> {
+    for realm in ["dependencies", "server-dependencies", "dev-dependencies"] {
+        if let Some(section) = manifest.get(realm) {
+            let table = section.as_table().context("Expected a dependency table.")?;
+            anyhow::ensure!(
+                !table.keys().any(|key| key.eq_ignore_ascii_case(alias)),
+                "Choose a unique alias across all realms. {alias} conflicts with an existing dependency."
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn add_declaration(
     existing: &str,
     section: &str,
@@ -197,11 +213,8 @@ pub(crate) fn add_declaration(
 ) -> Result<String> {
     let mut expected: toml::Value = toml::from_str(existing)?;
     let deps = direct_dependencies(&expected).context("Unsupported Wally dependency layout.")?;
-    for (_, key, value) in deps {
-        anyhow::ensure!(
-            !key.eq_ignore_ascii_case(alias),
-            "Choose a unique alias across all realms."
-        );
+    ensure_unique_alias(&expected, alias)?;
+    for (_, _, value) in deps {
         anyhow::ensure!(
             value.split_once('@').map(|(n, _)| n) != source.split_once('@').map(|(n, _)| n),
             "This package is already declared. Manage its existing alias instead."
@@ -507,6 +520,16 @@ mod tests {
     #[test]
     fn new_alias_survives_grouped_edits_and_rejects_case_collisions() {
         let collision = "[dependencies]\npromise = 'littensy/charm@=0.11.0'\n";
+        for section in ["dependencies", "server-dependencies", "dev-dependencies"] {
+            let variant = format!("[{section}]\nPromise = 'littensy/charm@=0.11.0'\n");
+            assert!(
+                merge_selected_contents(&variant, &["charm".into(), "promise".into()]).is_err()
+            );
+            assert_eq!(
+                merge_selected_contents(&variant, &["charm".into()]).unwrap(),
+                variant
+            );
+        }
         assert!(merge_selected_contents(collision, &["promise".into(), "charm".into()]).is_err());
         assert_eq!(
             merge_selected_contents(collision, &["charm".into()]).unwrap(),
