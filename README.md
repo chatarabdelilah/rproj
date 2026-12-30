@@ -365,6 +365,12 @@ topics. Select a guide beside the results or open it full width in a compact win
 Use **Back** or `Esc` to retrace your steps. File guides explain what setup generates.
 Check **Overview** for the files in the current project.
 
+In Windows source builds, typing filters the bundled guides locally. Choose
+**Search Wally** to send the search text to the public Wally registry. Expand
+a full `scope/name` to see stable versions. A matching guide and project aliases
+appear when available. Choose **Bundled guides** to return to offline browsing.
+Searching does not install packages.
+
 Expand a recognized package in **Dependencies** and choose **View in Catalog**.
 Use **Copy** for the plain Luau example. Adjust imports for the aliases and realms
 in `wally.toml`. **Dependencies** returns to the expanded package from any related guide.

@@ -1,0 +1,417 @@
+use super::*;
+use gpui_kit::component::{button::*, input::Input};
+use gpui_kit::prelude::FluentBuilder;
+use rproj_core::catalog::registry::{self, Package};
+
+const PAGE_SIZE: usize = 8;
+
+#[derive(Default)]
+pub(super) struct Search {
+    // Dropping the foreground task cancels delivery even for repeated identical queries.
+    pending: Option<Task<()>>,
+    result: Option<Result<Vec<Package>, String>>,
+    page: usize,
+    expanded: Option<usize>,
+    scroll: ScrollHandle,
+    guide_depth: Option<usize>,
+}
+
+impl Search {
+    pub(super) fn trim_history(&mut self) {
+        if self.guide_depth == Some(0) {
+            *self = Self::default();
+        } else if let Some(depth) = &mut self.guide_depth {
+            *depth -= 1;
+        }
+    }
+
+    pub(super) fn visible(&self) -> bool {
+        self.guide_depth.is_none() && (self.pending.is_some() || self.result.is_some())
+    }
+}
+
+impl Workbench {
+    fn search_registry(&mut self, cx: &mut Context<Self>) {
+        // A running synchronous request can outlive its cancelled UI task. Keep
+        // the slot until the request actually finishes, even across navigation.
+        if self.library.registry_request.upgrade().is_some() {
+            self.library.registry = Search {
+                result: Some(Err(
+                    "A previous Wally search is finishing. Try again shortly.".into(),
+                )),
+                ..Default::default()
+            };
+            cx.notify();
+            return;
+        }
+        let slot = Arc::new(());
+        self.library.registry_request = Arc::downgrade(&slot);
+        let query = self.library.query_text.clone();
+        let request = cx.background_executor().spawn(async move {
+            let _slot = slot;
+            registry::search(&query).map_err(|error| error.to_string())
+        });
+        self.await_registry(request, cx);
+    }
+
+    fn await_registry(
+        &mut self,
+        request: Task<Result<Vec<Package>, String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = cx.spawn(async move |owner, cx| {
+            let result = request.await;
+            let _ = owner.update(cx, |this, cx| {
+                let lib = &mut this.library;
+                if lib.visible && lib.registry.pending.is_some() {
+                    lib.registry.result = Some(result);
+                    lib.registry.pending = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.library.registry = Search {
+            pending: Some(pending),
+            ..Default::default()
+        };
+        cx.notify();
+    }
+
+    pub(super) fn registry_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let lib = &mut self.library;
+        if lib.registry.guide_depth == Some(lib.history.len()) {
+            lib.registry.guide_depth = None;
+        } else if lib.registry.visible() {
+            if lib.registry.expanded.take().is_none() {
+                lib.registry = Search::default();
+            }
+        } else {
+            return false;
+        }
+        lib.reading = false;
+        lib.query.read(cx).focus_handle(cx).focus(window, cx);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn registry_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let lib = &self.library;
+        let pending = lib.registry.pending.is_some();
+        div()
+            .h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .child(Input::new(&lib.query).large().cleanable(true).h(px(42.))),
+            )
+            .child(
+                Button::new("catalog-search-wally")
+                    .label(if pending {
+                        "Cancel search"
+                    } else {
+                        "Search Wally"
+                    })
+                    .disabled(lib.query_text.trim().is_empty())
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        if pending {
+                            this.registry_back(w, cx);
+                        } else {
+                            this.search_registry(cx);
+                        }
+                    })),
+            )
+    }
+
+    pub(super) fn registry_results(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = &self.library.registry;
+        let mut pane = div().v_flex().flex_1().min_h_0().p_4().gap_3().child(
+            div()
+                .h_flex()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(self.registry_input(cx)))
+                .child(
+                    Button::new("catalog-bundled")
+                        .label("Bundled guides")
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.library.registry = Search::default();
+                            this.library.reading = false;
+                            this.library.query.read(cx).focus_handle(cx).focus(w, cx);
+                            cx.notify();
+                        })),
+                ),
+        );
+        let packages = match &state.result {
+            None => {
+                return pane
+                    .child("Searching the public Wally registry...")
+                    .into_any_element();
+            }
+            Some(Err(message)) => {
+                return pane
+                    .child(
+                        div()
+                            .id("wally-search-error")
+                            .test_support()
+                            .role(Role::Alert)
+                            .child(message.clone()),
+                    )
+                    .into_any_element();
+            }
+            Some(Ok(rows)) if rows.is_empty() => {
+                return pane
+                    .child("No packages matched on Wally. Try another name.")
+                    .into_any_element();
+            }
+            Some(Ok(rows)) => rows,
+        };
+        let start = state.page * PAGE_SIZE;
+        let mut bar = div().h_flex().gap_2().child(div().flex_1().child(format!(
+            "Wally results   {} to {} of {}",
+            start + 1,
+            (start + PAGE_SIZE).min(packages.len()),
+            packages.len()
+        )));
+        for (id, label, page, disabled) in [
+            (
+                "wally-previous",
+                "Previous",
+                state.page.saturating_sub(1),
+                start == 0,
+            ),
+            (
+                "wally-next",
+                "Next",
+                state.page + 1,
+                start + PAGE_SIZE >= packages.len(),
+            ),
+        ] {
+            bar = bar.child(
+                Button::new(id)
+                    .label(label)
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let state = &mut this.library.registry;
+                        state.page = page;
+                        state.expanded = None;
+                        state.scroll.set_offset(Point::default());
+                        cx.notify();
+                    })),
+            );
+        }
+        pane = pane.child(bar);
+        let mut list = div()
+            .id("wally-results")
+            .v_flex()
+            .flex_1()
+            .min_h_0()
+            .track_scroll(&state.scroll)
+            .overflow_y_scroll();
+        for (index, package) in packages.iter().enumerate().skip(start).take(PAGE_SIZE) {
+            let expanded = state.expanded == Some(index);
+            let name = &package.name;
+            let guide = package.guide();
+            let aliases = self
+                .snapshot
+                .iter()
+                .flat_map(|s| &s.packages)
+                .filter(|p| p.package.as_ref() == Some(name))
+                .map(|p| format!("{} ({})", p.alias, p.realm.section()))
+                .collect::<Vec<_>>();
+            let mut row = div()
+                .v_flex()
+                .gap_2()
+                .py_3()
+                .border_b_1()
+                .border_color(cx.theme().sidebar_border)
+                .child(
+                    div()
+                        .h_flex()
+                        .gap_3()
+                        .flex_wrap()
+                        .child(
+                            Button::new(SharedString::from(format!("wally-result-{name}")))
+                                .label(name.clone())
+                                .selected(expanded)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let state = &mut this.library.registry;
+                                    state.expanded = (!expanded).then_some(index);
+                                    state.scroll.scroll_to_item(index % PAGE_SIZE);
+                                    cx.notify();
+                                })),
+                        )
+                        .when(guide.is_some(), |v| v.child("Curated guide"))
+                        .when(!aliases.is_empty(), |v| {
+                            v.child(format!("Declared as {}", aliases.join(", ")))
+                        }),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .when(!expanded, |v| v.truncate())
+                        .child(package.description.clone()),
+                );
+            if expanded {
+                let versions = package
+                    .versions
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                row = row.child(div().id("wally-versions").test_support().text_sm().child(
+                    if versions.is_empty() {
+                        "No stable versions available.".to_owned()
+                    } else {
+                        format!("Stable versions   {}", versions.join(", "))
+                    },
+                ));
+                if let Some(spec) = guide {
+                    row = row.child(
+                        Button::new("wally-open-guide")
+                            .label("Open guide")
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                let lib = &mut this.library;
+                                lib.registry.guide_depth = Some(lib.history.len());
+                                lib.load(EntryId::new(Kind::Package, spec.key), cx);
+                                lib.reading = true;
+                                lib.guide_focus.focus(w, cx);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            list = list.child(row);
+        }
+        pane.child(list).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Package;
+    use crate::workbench::ui_tests::fixture;
+    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::{AppContext, Focusable, Task, TestAppContext, px, size};
+    use std::sync::Arc;
+
+    #[test]
+    fn evicting_the_registry_bookmark_keeps_the_current_guide() {
+        let mut state = super::Search {
+            guide_depth: Some(1),
+            result: Some(Ok(Vec::new())),
+            ..Default::default()
+        };
+        state.trim_history();
+        assert_eq!(state.guide_depth, Some(0));
+        state.trim_history();
+        assert!(!state.visible());
+    }
+
+    #[gpui_kit::test]
+    fn busy_registry_refuses_overlap_and_back_focuses_compact_results(cx: &mut TestAppContext) {
+        let (_root, handle, view) = fixture(cx);
+        let slot = Arc::new(());
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.show_catalog(None, w, cx);
+                this.library.reading = true;
+                this.library.registry_request = Arc::downgrade(&slot);
+                this.search_registry(cx);
+                assert!(matches!(this.library.registry.result, Some(Err(_))));
+                assert!(this.library.registry.pending.is_none());
+            });
+        })
+        .unwrap();
+        cx.simulate_window_resize(handle, size(px(800.), px(580.)));
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            w.click("catalog-back", cx);
+            w.render_frame(cx);
+            assert!(w.find("catalog-list").visible());
+            assert!(
+                view.read(cx)
+                    .library
+                    .query
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(w)
+            );
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn registry_details_guide_and_back_preserve_selection(cx: &mut TestAppContext) {
+        let (_root, handle, view) = fixture(cx);
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.show_catalog(None, w, cx);
+                this.library.registry.result = Some(Ok(vec![Package {
+                    name: "evaera/promise".into(),
+                    description: "Promise".into(),
+                    versions: vec!["4.0.0".parse().unwrap()],
+                }]));
+            });
+            w.render_frame(cx);
+            w.click("wally-result-evaera/promise", cx);
+            w.render_frame(cx);
+            assert!(w.find("wally-versions").visible());
+            w.click("wally-open-guide", cx);
+            w.render_frame(cx);
+            assert!(w.find("catalog-panes").visible());
+            w.click("catalog-back", cx);
+            w.render_frame(cx);
+            assert!(w.find("wally-versions").visible());
+            w.click("catalog-bundled", cx);
+            w.render_frame(cx);
+            assert!(w.find("catalog-panes").visible());
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn offline_search_keeps_local_guides_available(cx: &mut TestAppContext) {
+        let (_root, handle, view) = fixture(cx);
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.show_catalog(None, w, cx);
+                this.library
+                    .query
+                    .update(cx, |input, cx| input.replace_all("promise", w, cx));
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            view.update(cx, |this, cx| {
+                this.await_registry(Task::ready(Err("Offline".into())), cx);
+            })
+        });
+        cx.run_until_parked();
+        cx.update_window(handle, |_, w, cx| {
+            w.render_frame(cx);
+            assert!(w.find("wally-search-error").visible());
+            w.click("catalog-bundled", cx);
+            w.render_frame(cx);
+            assert!(w.find("catalog-row-Package-promise").visible());
+            assert_eq!(view.read(cx).library.query_text, "promise");
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn cancellation_cannot_replace_bundled_results(cx: &mut TestAppContext) {
+        let (_root, handle, view) = fixture(cx);
+        cx.update_window(handle, |_, w, cx| {
+            view.update(cx, |this, cx| {
+                this.show_catalog(None, w, cx);
+                this.await_registry(Task::ready(Err("late response".into())), cx);
+                this.catalog_back(w, cx);
+            });
+        })
+        .unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| assert!(!view.read(cx).library.registry.visible()));
+    }
+}

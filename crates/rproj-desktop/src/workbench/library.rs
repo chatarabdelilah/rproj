@@ -4,6 +4,7 @@ use rproj_core::catalog::browser::{self, Entry, EntryId, Guide, Kind};
 use std::collections::BTreeMap;
 
 mod luau;
+mod registry;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -29,6 +30,8 @@ pub(super) struct Library {
     indices: Vec<usize>,
     query: Entity<InputState>,
     query_text: String,
+    registry: registry::Search,
+    registry_request: std::sync::Weak<()>,
     scope: Option<Kind>,
     selected: EntryId,
     guide: Option<Guide>,
@@ -66,6 +69,7 @@ impl Library {
                 // Back restores the model before replacing input text. Its queued
                 // Change event must not reset the restored scroll position.
                 if this.library.query_text != query {
+                    this.library.registry = registry::Search::default();
                     this.library.query_text = query;
                     this.library.filter();
                     cx.notify();
@@ -90,6 +94,8 @@ impl Library {
             entries,
             query,
             query_text: String::new(),
+            registry: registry::Search::default(),
+            registry_request: std::sync::Weak::new(),
             scope: None,
             selected,
             guide,
@@ -177,6 +183,7 @@ impl Library {
     }
 
     pub(super) fn project_changed(&mut self) {
+        self.registry = registry::Search::default();
         if self.origin.take().is_some() {
             self.history.clear();
         }
@@ -262,6 +269,7 @@ impl Workbench {
         self.creation.visible = false;
         self.source.visible = false;
         self.library.visible = true;
+        self.library.registry = registry::Search::default();
         self.library.origin = None;
         self.library.reading = false;
         self.library.history.clear();
@@ -293,6 +301,7 @@ impl Workbench {
             self.library.history.push_back(bookmark);
             while self.library.history.len() > HISTORY_LIMIT {
                 self.library.history.pop_front();
+                self.library.registry.trim_history();
             }
             if id != self.library.selected {
                 self.library.load(id, cx);
@@ -303,6 +312,9 @@ impl Workbench {
     }
 
     fn catalog_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.registry_back(window, cx) {
+            return;
+        }
         let Some(bookmark) = self.library.history.pop_back() else {
             if self.library.origin.is_some() {
                 self.leave_catalog(Section::Dependencies, window, cx);

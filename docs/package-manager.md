@@ -110,3 +110,19 @@ The existing grouped editor continues to manage packages and capabilities.
 Use disposable projects. Distinguish real tool runs and real windows from automated
 fixtures. Record failures and unverified checks explicitly. Publishing, provider
 migration, private registries and new public commands are outside this work.
+
+## Discovery Evidence
+
+On December 30, 2026, a Windows source build based on `da4ee86` ran in a real
+`1120 × 780` GPUI window with separate preferences. Typing `promise` found one
+bundled guide. **Search Wally** returned 84 packages at the time of the check.
+The first run exposed details below the visible list. After the fix, expanding
+a lower result brought its stable version into view. The curated
+`evaera/promise` appeared first among same-name results. Paging forward and
+back, opening its guide and pressing `Esc` preserved the query and expanded row.
+
+The core test contacted the public registry separately. Desktop tests simulated
+an offline response and cancellation. The existing Windows update worker
+rejected a stale review and applied `Signals` version `2.0.3` in a disposable
+project. This covered the existing update path. Installation, removal and
+restoration still require their own acceptance runs.

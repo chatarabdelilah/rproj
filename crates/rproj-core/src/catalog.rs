@@ -21,6 +21,7 @@ pub mod artifacts;
 pub mod browser;
 pub mod capabilities;
 pub mod package_usage;
+pub mod registry;
 pub mod tool_catalog;
 pub mod tool_settings;
 pub mod tool_usage;

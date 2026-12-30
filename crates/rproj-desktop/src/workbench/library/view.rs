@@ -1,7 +1,7 @@
 use super::*;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::text::{TextView, TextViewStyle};
-use gpui_kit::component::{button::*, input::Input};
+use gpui_kit::component::button::*;
 use gpui_kit::prelude::FluentBuilder;
 
 fn token(prefix: &str, id: &EntryId) -> SharedString {
@@ -83,7 +83,7 @@ impl Workbench {
         div()
             .id("catalog-browser")
             .role(Role::Group)
-            .aria_label("Bundled Catalog")
+            .aria_label("Catalog")
             .test_support()
             .track_focus(&library.focus)
             .size_full()
@@ -98,30 +98,35 @@ impl Workbench {
                 }
             }))
             .child(header.child(self.app_settings_entry(cx)))
-            .child(
-                div()
-                    .id("catalog-panes")
-                    .role(Role::Group)
-                    .aria_label(if !compact {
-                        "Adjacent catalog panes"
-                    } else if library.reading {
-                        "Catalog reader"
-                    } else {
-                        "Catalog results"
-                    })
-                    .test_support()
-                    .h_flex()
-                    .items_stretch()
-                    .flex_1()
-                    .min_h(px(if compact { 248. } else { 360. }))
-                    .min_w_0()
-                    .when(!compact || !library.reading, |v| {
-                        v.child(self.catalog_results(compact, cx))
-                    })
-                    .when(!compact || library.reading, |v| {
-                        v.child(self.catalog_guide(compact, cx))
-                    }),
-            )
+            .when(library.registry.visible(), |v| {
+                v.child(self.registry_results(cx))
+            })
+            .when(!library.registry.visible(), |v| {
+                v.child(
+                    div()
+                        .id("catalog-panes")
+                        .role(Role::Group)
+                        .aria_label(if !compact {
+                            "Adjacent catalog panes"
+                        } else if library.reading {
+                            "Catalog reader"
+                        } else {
+                            "Catalog results"
+                        })
+                        .test_support()
+                        .h_flex()
+                        .items_stretch()
+                        .flex_1()
+                        .min_h(px(if compact { 248. } else { 360. }))
+                        .min_w_0()
+                        .when(!compact || !library.reading, |v| {
+                            v.child(self.catalog_results(compact, cx))
+                        })
+                        .when(!compact || library.reading, |v| {
+                            v.child(self.catalog_guide(compact, cx))
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -310,13 +315,7 @@ impl Workbench {
             .px(px(20.))
             .pt(px(if compact { 16. } else { 24. }))
             .gap_3()
-            .child(
-                Input::new(&library.query)
-                    .large()
-                    .prefix(Icon::new(IconName::Search))
-                    .cleanable(true)
-                    .h(px(42.)),
-            )
+            .child(self.registry_input(cx))
             .child(scope)
             .child(
                 div()
