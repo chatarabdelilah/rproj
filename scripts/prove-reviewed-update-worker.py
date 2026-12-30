@@ -87,6 +87,15 @@ def prove(root, binary, target):
             if refusal['possible_writes'] or 'wally.lock' not in refusal['reason']:
                 raise RuntimeError(f'Expected invalid lock refusal: {refusal}')
             lock.write_bytes(original_lock)
+            saved = config.read_bytes()
+            config.write_text('mode = "expert"\npackage_workflow = "wally"\n'
+                              'packages = ["jest", "jest-globals"]\n[capabilities]\ntest = "jest-roblox"\n')
+            inactive.write_bytes(b'{"name":"Invalid","tree":{"$className":123}}\n')
+            refusal = job({'Prepare': addition}, False)['Failed']
+            if refusal['possible_writes'] or 'Rojo could not validate jest.project.json' not in refusal['reason']:
+                raise RuntimeError(f'Expected invalid Jest project refusal: {refusal}')
+            config.write_bytes(saved)
+            inactive.write_bytes(b'{"tree":{}}\n')
         if target in ('server', 'dev'):
             section = f'{target}-dependencies'
             directory = 'ServerPackages' if target == 'server' else 'DevPackages'

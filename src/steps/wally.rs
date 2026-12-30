@@ -122,7 +122,12 @@ fn merge_selected_contents(existing: &str, selected: &[String]) -> Result<String
         let existing_sections = dependency_sections(&manifest, alias);
         match existing_sections.as_slice() {
             [] => insert_dependency(&mut lines, section, alias, spec.source),
-            [existing] if *existing == section => {}
+            [existing] if *existing == section => {
+                anyhow::ensure!(
+                    !alias_collision(&manifest, spec),
+                    "Alias {alias} names a different catalog package. Resolve the alias before selecting {key}."
+                );
+            }
             _ => bail!(
                 "Wally alias `{alias}` exists in [{}], but selected package `{key}` requires [{section}]; move the existing pin to the required section and retry",
                 existing_sections.join(", ")
@@ -147,6 +152,26 @@ fn dependency_sections<'a>(manifest: &'a toml::Value, alias: &str) -> Vec<&'a st
                 .is_some_and(|dependencies| dependencies.contains_key(alias))
         })
         .collect()
+}
+
+// Preserve pins to user forks. An alias already bound to another known
+// catalog identity cannot stand in for both selections.
+fn alias_collision(manifest: &toml::Value, spec: &wally_packages::PackageSpec) -> bool {
+    let Some((id, _)) = manifest
+        .get(realm_section(spec.realm))
+        .and_then(|section| section.get(manifest_key(spec)))
+        .and_then(toml::Value::as_str)
+        .and_then(|source| source.split_once('@'))
+    else {
+        return false;
+    };
+    wally_packages::PACKAGES.iter().any(|entry| {
+        entry.key != spec.key
+            && entry
+                .source
+                .split_once('@')
+                .is_some_and(|(source, _)| source == id)
+    })
 }
 
 fn has_source(manifest: &toml::Value, spec: &wally_packages::PackageSpec) -> bool {
@@ -367,9 +392,10 @@ fn packages_ready_from_manifest(project_dir: &Path, selected: &[String]) -> Opti
         let spec = wally_packages::find(key)?;
         let expected_section = realm_section(spec.realm);
         if !has_source(&manifest, spec)
-            && !dependencies.iter().any(|(section, alias, _)| {
-                *section == expected_section && *alias == manifest_key(spec)
-            })
+            && (alias_collision(&manifest, spec)
+                || !dependencies.iter().any(|(section, alias, _)| {
+                    *section == expected_section && *alias == manifest_key(spec)
+                }))
         {
             return Some(false);
         }
@@ -480,6 +506,12 @@ mod tests {
 
     #[test]
     fn new_alias_survives_grouped_edits_and_rejects_case_collisions() {
+        let collision = "[dependencies]\npromise = 'littensy/charm@=0.11.0'\n";
+        assert!(merge_selected_contents(collision, &["promise".into(), "charm".into()]).is_err());
+        assert_eq!(
+            merge_selected_contents(collision, &["charm".into()]).unwrap(),
+            collision
+        );
         let input = "# saved\r\n[dependencies] # preserve\r\n";
         let result =
             add_declaration(input, "dependencies", "Async", "evaera/promise@=4.0.0").unwrap();

@@ -267,6 +267,28 @@ impl PackageStage {
             }
             programs.run("wally", &dir, &["install"])?;
             wally::ensure_sync_mounts(&dir, "default.project.json")?;
+            let jest = "jest.project.json";
+            if let Some(expected) = files.get(jest) {
+                let original = text(&project.join(jest))?;
+                ensure!(
+                    expected.content == Some(blake3::hash(original.as_bytes()).to_string()),
+                    "Jest project changed during staging"
+                );
+                let proposed = if name == "old" {
+                    &original
+                } else {
+                    edits.get(jest).unwrap_or(&original)
+                };
+                fs::write(dir.join(jest), proposed)?;
+                wally::ensure_sync_mounts(&dir, jest)?;
+                programs
+                    .run(
+                        "rojo",
+                        &dir,
+                        &["sourcemap", jest, "--output", "sourcemap.json"],
+                    )
+                    .context("Rojo could not validate jest.project.json")?;
+            }
             programs.run(
                 "rojo",
                 &dir,
