@@ -36,14 +36,32 @@ fn mounts(value: &Value, dest: &mut BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn source_tree(project: &Path) -> Result<Tree> {
+pub(super) fn source_tree(project: &Path, with_jest: bool) -> Result<Tree> {
     let mut entries = Tree::new();
-    let config = text(&project.join("default.project.json"))?;
-    let json: Value = serde_json::from_str(&config)
-        .context("Cannot safely stage this Rojo project description")?;
     let mut paths = BTreeSet::new();
-    mounts(json.get("tree").context("Missing Rojo tree")?, &mut paths)?;
+    for name in ["default.project.json", "jest.project.json"]
+        .into_iter()
+        .take(if with_jest { 2 } else { 1 })
+    {
+        let config = text(&project.join(name))?;
+        let json = install::project_document(&config)
+            .context("Cannot safely stage this Rojo project description")?;
+        mounts(json.get("tree").context("Missing Rojo tree")?, &mut paths)?;
+    }
     for rel in paths {
+        let normalized = rel.to_string_lossy().replace('\\', "/");
+        ensure!(
+            ![
+                "wally.toml",
+                "wally.lock",
+                "sourcemap.json",
+                "rproj.toml",
+                ".github/workflows/ci.yml"
+            ]
+            .iter()
+            .any(|name| normalized.eq_ignore_ascii_case(name)),
+            "Rojo mounts {normalized} as source. Resolve this overlap before changing packages."
+        );
         if DIRS.iter().any(|name| rel.starts_with(name)) {
             continue;
         }
@@ -170,7 +188,6 @@ impl PackageStage {
             .into_iter()
             .map(|n| Ok((n.to_string(), file_state(&project.join(n), false)?)))
             .collect::<Result<BTreeMap<_, _>>>()?;
-        let source = source_tree(project)?;
         let installed = packages(project)?;
         let manifest = text(&project.join("wally.toml"))?;
         let config: toml::Value = toml::from_str(&manifest)?;
@@ -212,6 +229,17 @@ impl PackageStage {
         } else {
             BTreeMap::new()
         };
+        let source = source_tree(project, files.contains_key("jest.project.json"))?;
+        for (name, value) in edits
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+            .chain([("wally.toml", &reviewed)])
+        {
+            ensure!(
+                value.len() as u64 <= rproj_core::creation::protocol::IPC_LIMIT,
+                "The proposed {name} exceeds the review size limit."
+            );
+        }
         for path in source.keys() {
             let mounted = path.to_string_lossy().replace('\\', "/");
             for name in ["wally.toml", "wally.lock", "sourcemap.json"]
@@ -394,7 +422,7 @@ impl PackageStage {
             source.insert("default.project.json".into(), rojo.clone());
         }
         ensure!(
-            source_tree(project)? == source,
+            source_tree(project, expected.contains_key("jest.project.json"))? == source,
             "Local source changed; prepare again"
         );
         for (name, state) in expected {

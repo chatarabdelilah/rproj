@@ -58,7 +58,20 @@ fn linked_or_external_mounts_refuse_preparation() {
         r#"{"tree":{"Workspace":{"$path":"../outside"}}}"#,
     )
     .unwrap();
-    assert!(packages::source_tree(dir.path()).is_err());
+    assert!(packages::source_tree(dir.path(), false).is_err());
+}
+
+#[test]
+fn active_jest_sources_participate_in_overlap_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("default.project.json"), r#"{"tree":{}}"#).unwrap();
+    fs::write(
+        dir.path().join("jest.project.json"),
+        r#"{"tree":{"custom":{"$path":"wally.toml"}}}"#,
+    )
+    .unwrap();
+    assert!(packages::source_tree(dir.path(), false).is_ok());
+    assert!(packages::source_tree(dir.path(), true).is_err());
 }
 
 #[cfg(windows)]

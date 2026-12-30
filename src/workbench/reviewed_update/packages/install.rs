@@ -60,7 +60,7 @@ fn record(input: &str, name: &str) -> Result<(String, ProjectGraph)> {
 
 // A valid JSON document has exactly one unquoted colon per object member.
 // Deserializing into Value collapses duplicate keys, including escaped ones.
-fn project_document(input: &str) -> Result<Value> {
+pub(super) fn project_document(input: &str) -> Result<Value> {
     let document: Value = serde_json::from_str(input)?;
     fn members(value: &Value) -> usize {
         match value {
