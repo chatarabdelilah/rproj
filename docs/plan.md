@@ -53,6 +53,10 @@ For project maintenance, [discovery](archive/desktop-update-discovery-design.md)
 stays read-only in `rproj updates`. Desktop can [review and apply](archive/desktop-reviewed-update-design.md)
 one observed package or tool update at a time.
 
+The [Package Manager design](package-manager.md) covers public Wally discovery
+and reviewed changes in existing rproj Wally projects on Windows. The first
+milestone defines the flows and acceptance checks. Registry search comes next.
+
 ## Scope Removed
 
 - The owner permanently retired model-to-template import on September 9, 2026 and
@@ -62,7 +66,7 @@ one observed package or tool update at a time.
 - Tauri, broad toolchain migration, embedded linting, formatting and parsing
   (including Full Moon) remain dropped.
 - Additional project types need a concrete use case and working build targets.
-  A Studio plugin, package additions and further audits remain uncommitted backlog.
+  A Studio plugin, new curated entries and further audits remain uncommitted backlog.
   Choose new screens for observed friction. Avoid automatic parity or resize matrices.
 
 ## Workflow Coverage
