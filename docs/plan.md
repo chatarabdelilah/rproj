@@ -1,6 +1,6 @@
 # rproj Roadmap
 
-Updated December 29, 2026. Keep current decisions and open checks here. Put dated
+Updated December 30, 2026. Keep current decisions and open checks here. Put dated
 delivery evidence in release notes, acceptance records or the relevant PR.
 
 ## Current State
@@ -13,9 +13,9 @@ Windows source builds include [Rojo Build](../README.md#build-a-place) and
 [Rojo Serve](../README.md#serve-a-project-in-studio) in Desktop and the CLI.
 Both are unreleased. The [Build acceptance record](rojo-build-acceptance.md)
 separates native runs from controlled save and recovery tests. The
-[Serve acceptance record](rojo-serve-acceptance.md) covers listener ownership
-and saved edits through the Rojo API. Confirm a saved edit in a disposable
-Studio place when available. Windows sign-out and reboot remain unverified.
+[Serve acceptance record](rojo-serve-acceptance.md) covers listener ownership,
+the Rojo API and a saved edit confirmed in a disposable Studio place through
+the Rojo plugin. Windows sign-out and reboot remain unverified.
 
 The owner confirmed the [Desktop upgrade](windows-install-acceptance.md#desktop-upgrade-from-0290-to-0291)
 from `0.29.0` to `0.29.1`. That run used the older updater. Interactive failure recovery
