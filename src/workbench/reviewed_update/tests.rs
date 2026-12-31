@@ -1,5 +1,64 @@
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn package_apply_refuses_watch_and_serve_before_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let project = root.join("Test démo");
+    fs::create_dir(&project).unwrap();
+    fs::write(
+        project.join("default.project.json"),
+        r#"{"tree":{"$className":"DataModel"}}"#,
+    )
+    .unwrap();
+    let manifest = project.join("wally.toml");
+    fs::write(&manifest, "# unchanged\n[dependencies]\n").unwrap();
+    let check = |reason: &str| {
+        let ipc = tempfile::tempdir_in(&root).unwrap();
+        let selection = Selection::install(
+            project.clone(),
+            "evaera/promise",
+            "4.0.0",
+            "Promise",
+            rproj_core::Realm::Shared,
+        )
+        .unwrap();
+        let request = Request {
+            protocol: PROTOCOL,
+            id: ipc.path().file_name().unwrap().to_str().unwrap().into(),
+            action: Action::Apply(Plan {
+                selection,
+                inputs: "captured".into(),
+                outputs: "reviewed".into(),
+                changes: vec!["Install Promise".into()],
+                blockers: vec![],
+            }),
+        };
+        write_atomic(&ipc.path().join("request.json"), &request).unwrap();
+        let error = job(ipc.path()).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error:#}");
+        let report: Report = read_json(&ipc.path().join("report.json")).unwrap();
+        report.verify(&request, false).unwrap();
+        assert!(matches!(
+            report.state,
+            State::Failed {
+                possible_writes: false,
+                ..
+            }
+        ));
+        assert_eq!(
+            fs::read_to_string(&manifest).unwrap(),
+            "# unchanged\n[dependencies]\n"
+        );
+        assert_eq!(fs::read_dir(&project).unwrap().count(), 2);
+    };
+    crate::background_watch::with_unresponsive_fixture(&project, || check("Stop background Watch"));
+    crate::background_watch::with_test_root(&root.join("watch"), || {
+        crate::commands::serve::with_active_serve(&project, || check("Stop Serve"));
+    });
+}
+
 #[test]
 fn update_preserves_comments_crlf_unrelated_aliases_and_forks() {
     let source = "# tools\r\n[tools]\r\nfmt = 'fork/editor@1.2.0' # unrelated\r\neditor = \"owner/editor@1.2.0\" # used in CI\r\n";
