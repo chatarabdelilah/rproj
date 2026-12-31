@@ -81,7 +81,7 @@ Windows target when the following dependencies change...
   GPUI depends on it directly on Windows. The WGPU renderer also uses it
   directly and through `cosmic-text` and `fontdb` on other targets.
 - [`zbus_names 4.3.4`](https://rustsec.org/advisories/RUSTSEC-2026-0371.html),
-  [`zvariant 5.15.1`](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) and
+  [`zvariant 5.15.2`](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) and
   [`zvariant_derive 5.15.1`](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) →
   Linux portals (`ashpd 0.13`) and accessibility (`accesskit_unix` and AT-SPI)
   still use the old D-Bus stack. Recheck when both paths migrate to `zbus 6`
