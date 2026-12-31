@@ -22,6 +22,7 @@ pub(crate) mod detached;
 
 const PROTOCOL: u8 = 1;
 const MAX_MESSAGE: u64 = 16 * 1024;
+const MAX_PENDING_REQUESTS: usize = 16;
 const LOG_SIZE: usize = 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_millis(300);
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
@@ -201,6 +202,13 @@ fn save(root: &Path, snapshot: &Snapshot) -> Result<()> {
     Ok(())
 }
 
+async fn save_control_state(root: &Path, snapshot: &Snapshot) -> Result<()> {
+    // Keep reading accepted requests during the flush, but acknowledge only after it.
+    let root = root.to_owned();
+    let snapshot = snapshot.clone();
+    tokio::task::spawn_blocking(move || save(&root, &snapshot)).await?
+}
+
 fn metadata(root: &Path) -> Result<Option<Snapshot>> {
     metadata_with(root, false)
 }
@@ -275,6 +283,33 @@ fn lock_state_with(root: &Path, writing: bool, read_only: bool) -> Result<File> 
         }
         pause()?;
     }
+}
+
+async fn read_control_request(
+    stream: TcpStream,
+    deadline: tokio::time::Instant,
+) -> Option<(TcpStream, Request)> {
+    use tokio::io::AsyncBufReadExt;
+
+    // Windows accepts nonblocking sockets. Wait for the whole frame under one
+    // deadline, even when the first read precedes the client's write.
+    stream.set_nonblocking(true).ok()?;
+    let mut stream = tokio::net::TcpStream::from_std(stream).ok()?;
+    let mut reader = tokio::io::BufReader::new(&mut stream).take(MAX_MESSAGE);
+    let mut line = String::new();
+    tokio::time::timeout_at(deadline, reader.read_line(&mut line))
+        .await
+        .ok()?
+        .ok()?;
+    // A ready read can win even if a session save delayed polling past the deadline.
+    if tokio::time::Instant::now() >= deadline {
+        return None;
+    }
+    let request: Request = serde_json::from_str(line.strip_suffix('\n')?).ok()?;
+    if request.version != PROTOCOL {
+        return None;
+    }
+    Some((stream.into_std().ok()?, request))
 }
 
 fn write_control_reply(output: &mut impl Write, snapshot: &Snapshot) -> Result<()> {
@@ -799,60 +834,126 @@ fn supervisor(root: &Path, project: &Path, nonce: String) -> Result<()> {
             #[cfg(not(test))]
             command.arg(INTERNAL).arg("engine").arg(root).arg(project);
             #[cfg(test)]
-            command.args(["--exact", "commands::serve::tests::background_worker", "--nocapture", "--skip"])
+            command
+                .args([
+                    "--exact",
+                    "commands::serve::tests::background_worker",
+                    "--nocapture",
+                    "--skip",
+                ])
                 .arg(serde_json::to_string(&(INTERNAL, "engine", root, project)).unwrap());
-            command.env(NONCE, &snapshot.nonce)
-                .env(ENGINE_TOKEN, &engine_token).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            command
+                .env(NONCE, &snapshot.nonce)
+                .env(ENGINE_TOKEN, &engine_token)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
         });
-        command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(windows::Win32::System::Threading::CREATE_NO_WINDOW.0));
-        let mut child = command.spawn().context("could not start the owned Watch engine")?;
-        let mut input = child.stdin().take().context("missing engine control input")?;
-        let mut stdout = Some(tokio::spawn(drain(child.stdout().take().context("missing engine output")?, log.clone())));
-        let mut stderr = Some(tokio::spawn(drain(child.stderr().take().context("missing engine errors")?, log.clone())));
+        command.wrap(KillOnDrop).wrap(JobObject).wrap(CreationFlags(
+            windows::Win32::System::Threading::CREATE_NO_WINDOW.0,
+        ));
+        let mut child = command
+            .spawn()
+            .context("could not start the owned Watch engine")?;
+        let mut input = child
+            .stdin()
+            .take()
+            .context("missing engine control input")?;
+        let mut stdout = Some(tokio::spawn(drain(
+            child.stdout().take().context("missing engine output")?,
+            log.clone(),
+        )));
+        let mut stderr = Some(tokio::spawn(drain(
+            child.stderr().take().context("missing engine errors")?,
+            log.clone(),
+        )));
+        // A partial request must not delay another client, engine exit or log drains.
+        let mut pending = tokio::task::JoinSet::new();
         let mut stopping = false;
         loop {
             // Engine exit triggers cleanup even when descendants are still running.
-            if let Some(exit) = child.inner_mut().try_wait().context("could not poll owned Watch engine")? {
-                child.start_kill().context("could not terminate owned Watch processes")?;
-                child.wait().await.context("could not confirm owned Watch processes exited")?;
+            if let Some(exit) = child
+                .inner_mut()
+                .try_wait()
+                .context("could not poll owned Watch engine")?
+            {
+                child
+                    .start_kill()
+                    .context("could not terminate owned Watch processes")?;
+                child
+                    .wait()
+                    .await
+                    .context("could not confirm owned Watch processes exited")?;
                 drop(child);
-                if let Some(task) = stdout.take() { task.await??; }
-                if let Some(task) = stderr.take() { task.await??; }
-                snapshot.state = if stopping { State::Stopped } else { State::Failed };
-                snapshot.message = if stopping { "Watch stopped; owned processes exited.".into() } else { format!("Watch engine exited ({exit}). Inspect logs and restart manually.") };
+                if let Some(task) = stdout.take() {
+                    task.await??;
+                }
+                if let Some(task) = stderr.take() {
+                    task.await??;
+                }
+                snapshot.state = if stopping {
+                    State::Stopped
+                } else {
+                    State::Failed
+                };
+                snapshot.message = if stopping {
+                    "Watch stopped; owned processes exited.".into()
+                } else {
+                    format!("Watch engine exited ({exit}). Inspect logs and restart manually.")
+                };
                 break;
             }
-            if stdout.as_ref().is_some_and(|task| task.is_finished()) { stdout.take().unwrap().await??; }
-            if stderr.as_ref().is_some_and(|task| task.is_finished()) { stderr.take().unwrap().await??; }
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream.set_read_timeout(Some(TIMEOUT))?;
-                    stream.set_write_timeout(Some(TIMEOUT))?;
-                    let mut line = String::new();
-                    let read = BufReader::new(&stream).take(MAX_MESSAGE).read_line(&mut line);
-                    if read.is_ok() && let Ok(request) = serde_json::from_str::<Request>(&line) && request.version == PROTOCOL {
-                        if request.token == snapshot.token {
-                            if request.verb == "stop" && !stopping {
-                                stopping = true;
-                                let watching = snapshot.state == State::Watching;
-                                snapshot.state = State::Stopping;
-                                snapshot.message = "Stopping after the active recovery command; no later steps will run.".into();
-                                save(root, &snapshot)?;
-                                if watching { child.start_kill()?; } else { input.write_all(b"stop\n").await?; }
-                            }
-                            if matches!(request.verb.as_str(), "status" | "stop") { write_control_reply(&mut stream, &snapshot)?; }
-                        } else if request.token == engine_token && request.verb == "watching" {
-                            if stopping { child.start_kill()?; } else {
-                                snapshot.state = State::Watching;
-                                snapshot.message = "Sourcemap Watch is running. Closing rproj leaves it running.".into();
-                                save(root, &snapshot)?;
-                            }
-                            write_control_reply(&mut stream, &snapshot)?;
-                        }
+            if stdout.as_ref().is_some_and(|task| task.is_finished()) {
+                stdout.take().unwrap().await??;
+            }
+            if stderr.as_ref().is_some_and(|task| task.is_finished()) {
+                stderr.take().unwrap().await??;
+            }
+            if pending.len() < MAX_PENDING_REQUESTS {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let deadline = tokio::time::Instant::now() + TIMEOUT;
+                        pending.spawn(read_control_request(stream, deadline));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                    Err(error) => {
+                        return Err(error).context("could not accept Watch control connection");
                     }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(error) => return Err(error).context("could not accept Watch control connection"),
+            }
+            // Dispatch one request per turn so engine exit is checked between mutations.
+            if let Some(result) = pending.try_join_next()
+                && let Some((mut stream, request)) = result?
+            {
+                if request.token == snapshot.token {
+                    if request.verb == "stop" && !stopping {
+                        stopping = true;
+                        let watching = snapshot.state == State::Watching;
+                        snapshot.state = State::Stopping;
+                        snapshot.message =
+                            "Stopping after the active recovery command; no later steps will run."
+                                .into();
+                        save_control_state(root, &snapshot).await?;
+                        if watching {
+                            child.start_kill()?;
+                        } else {
+                            input.write_all(b"stop\n").await?;
+                        }
+                    }
+                    if matches!(request.verb.as_str(), "status" | "stop") {
+                        write_control_reply(&mut stream, &snapshot)?;
+                    }
+                } else if request.token == engine_token && request.verb == "watching" {
+                    if stopping {
+                        child.start_kill()?;
+                    } else {
+                        snapshot.state = State::Watching;
+                        snapshot.message =
+                            "Sourcemap Watch is running. Closing rproj leaves it running.".into();
+                        save_control_state(root, &snapshot).await?;
+                    }
+                    write_control_reply(&mut stream, &snapshot)?;
+                }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

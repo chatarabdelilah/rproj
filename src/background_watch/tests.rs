@@ -390,6 +390,60 @@ fn status_probe_keeps_its_short_deadline() {
     );
 }
 
+fn queued_stop_frame() -> TcpStream {
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, _) = listener.accept().unwrap();
+    let request = Request {
+        version: PROTOCOL,
+        token: "fixture-token".into(),
+        verb: "stop".into(),
+    };
+    writeln!(client, "{}", serde_json::to_string(&request).unwrap()).unwrap();
+    stream
+}
+
+#[test]
+fn expired_control_frame_cannot_stop_watch_after_delayed_polling() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let deadline = tokio::time::Instant::now();
+    let stream = queued_stop_frame();
+    assert!(
+        runtime
+            .block_on(read_control_request(stream, deadline))
+            .is_none()
+    );
+}
+
+#[test]
+fn watching_save_keeps_reading_an_accepted_stop() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    with_workbench_stop_fixture(None, Duration::ZERO, |root| {
+        let snapshot = metadata(root).unwrap().unwrap();
+        let held = lock_state(root, false).unwrap();
+        let stream = queued_stop_frame();
+        runtime.block_on(async {
+            // Persistence cannot finish until the control reader releases the lock.
+            let deadline = tokio::time::Instant::now() + TIMEOUT;
+            let reader = tokio::spawn(async move {
+                let result = read_control_request(stream, deadline).await;
+                drop(held);
+                result
+            });
+            save_control_state(root, &snapshot).await.unwrap();
+            let (_, request) = reader.await.unwrap().unwrap();
+            assert_eq!(request.verb, "stop");
+            assert_eq!(request.token, snapshot.token);
+        });
+    });
+}
+
 #[test]
 fn lost_control_reply_does_not_fail_the_supervisor() {
     struct AbortedPeer;
@@ -809,6 +863,24 @@ fn held_state_lock_refuses_reads_and_writes_without_changing_the_snapshot() {
     );
 }
 
+fn split_status_probe(snapshot: &Snapshot) -> Result<Snapshot> {
+    let mut stream = TcpStream::connect_timeout(&snapshot.address, TIMEOUT)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    let mut frame = serde_json::to_vec(&Request {
+        version: PROTOCOL,
+        token: snapshot.token.clone(),
+        verb: "status".into(),
+    })?;
+    frame.push(b'\n');
+    // The supervisor must serve another client while this frame is incomplete.
+    stream.write_all(&frame[..1])?;
+    let other = request(snapshot, &snapshot.token, "status")?;
+    assert_eq!(other.state, State::Preparing);
+    stream.write_all(&frame[1..])?;
+    Ok(serde_json::from_reader(stream.take(MAX_MESSAGE))?)
+}
+
 #[test]
 fn supervisor_lifecycle_detachment_recovery_and_tree_cleanup() {
     let fixtures = tempfile::Builder::new()
@@ -919,6 +991,9 @@ fn supervisor_lifecycle_detachment_recovery_and_tree_cleanup() {
             // This same message precedes the engine's choice to reuse Serve inputs.
             assert_eq!(snapshot.state, State::Preparing);
             assert!(snapshot.message.contains("Preparing the sourcemap"));
+            let reply = split_status_probe(&snapshot).unwrap();
+            assert_eq!(reply.nonce, snapshot.nonce);
+            assert_eq!(reply.state, State::Preparing);
             assert_eq!(
                 request(&snapshot, &snapshot.token, "stop").unwrap().state,
                 State::Stopping
