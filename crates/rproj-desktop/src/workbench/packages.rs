@@ -1,8 +1,10 @@
 use super::*;
+mod management;
 use gpui_kit::{
     component::{button::*, input::Input},
     prelude::FluentBuilder,
 };
+pub(super) use management::Management;
 use rproj_core::{
     FileState, ProjectKind, Realm,
     updates::review::{Intent, Selection},
@@ -149,8 +151,10 @@ impl Workbench {
     }
 
     pub(super) fn current_package_request(&self, s: &Selection) -> bool {
-        s.intent == Intent::Install
-            && self.library.visible
+        if s.intent != Intent::Install {
+            return self.management_matches(s);
+        }
+        self.library.visible
             && self.can_manage_packages()
             && self.package_editor.as_ref().is_some_and(|editor| {
                 editor

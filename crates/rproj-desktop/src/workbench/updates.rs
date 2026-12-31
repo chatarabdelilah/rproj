@@ -20,7 +20,7 @@ impl Group {
     }
 }
 
-fn key(local: &Local) -> String {
+pub(super) fn key(local: &Local) -> String {
     match local {
         Local::Package { alias, realm, .. } => format!("{realm}:{alias}"),
         Local::Tool { alias, .. } => format!("tool:{alias}"),
@@ -44,6 +44,10 @@ pub(super) struct Project {
     last_success: Option<u64>,
 }
 impl Project {
+    pub(super) fn dependency(&self, id: &str) -> Option<&Local> {
+        self.entries.iter().find(|e| e.is_package() && key(e) == id)
+    }
+
     pub(super) fn inventory(&mut self, entries: Vec<Local>) {
         self.loaded = true;
         self.entries = entries;
@@ -144,6 +148,24 @@ pub(super) struct Session {
     pub(super) support: Option<Result<(), String>>,
 }
 impl Workbench {
+    pub(super) fn package_updates(
+        &mut self,
+        id: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.project.clone() else {
+            return;
+        };
+        let state = self.updates.projects.entry(root).or_default();
+        state.filter(Group::Packages);
+        state.selected = Some(id);
+        self.navigate(Section::Updates);
+        self.inspect();
+        self.updates_focus.focus(window, cx);
+        cx.notify();
+    }
+
     pub(super) fn probe_updates(&self) {
         let Some(client) = self.client.clone() else {
             return;

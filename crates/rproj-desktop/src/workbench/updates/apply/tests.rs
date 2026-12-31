@@ -105,6 +105,11 @@ fn completion_after_navigation_retains_origin_and_rejects_obsolete_events(cx: &m
                 .begin(Operation::ApplyReviewedUpdate, owner.clone());
             this.updates.apply.active = Some((id, p.selection.clone()));
             this.running = Some((Operation::ApplyReviewedUpdate, Cancellation::default()));
+            this.inspect();
+            assert!(
+                !this.inspecting,
+                "Do not replace reviewed rows during Apply"
+            );
             this.creation.dirty = true;
             this.operations.expanded = false;
             this.activity_height = px(215.);

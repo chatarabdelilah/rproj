@@ -49,7 +49,7 @@ def prove(root, binary, target):
     def job(action, expect_success=True):
         with tempfile.TemporaryDirectory(dir=root) as path:
             ipc = Path(path)
-            req = {'id': ipc.name, 'protocol': 2, 'action': action}
+            req = {'id': ipc.name, 'protocol': 3, 'action': action}
             (ipc / 'request.json').write_text(json.dumps(req),encoding='utf-8')
             result = run(project, env, binary, '--rproj-workbench', 'reviewed-update-job', path, check=False)
             try:
@@ -59,6 +59,68 @@ def prove(root, binary, target):
             if report['id'] != ipc.name or (result.returncode == 0) != expect_success:
                 raise RuntimeError(f'Unexpected worker outcome: {report["state"]}')
             return report['state']
+
+    if target == 'manage':
+        config = project / 'rproj.toml'
+        config.write_text('mode = "expert"\npackage_workflow = "wally"\npackages = [] # keep\n')
+        lock = project / 'wally.lock'
+
+        def request(intent, pin=None):
+            report = json.loads(run(project, env, binary, 'updates', '--json').stdout)
+            local = next(e['local'] for e in report['entries'] if e['local']['alias'] == 'Signals')
+            return {'intent': intent, 'project': report['project'], 'local': local,
+                    'version': pin or local['locked']}
+
+        def apply(change, required):
+            proposal = job({'Prepare': change})['Prepared']
+            if proposal['blockers'] or not any(required in c for c in proposal['changes']):
+                raise RuntimeError(f'Unexpected review: {proposal}')
+            if job({'Apply': proposal}) != 'Applied':
+                raise RuntimeError('Confirmed package operation failed')
+            print(f'Verified {change["intent"]} at {change["version"]}', flush=True)
+
+        recovery = project / '.rproj-update-interrupted'
+        recovery.mkdir()
+        refusal = job({'Prepare': request('Remove')}, False)['Failed']
+        if refusal['possible_writes'] or 'incomplete' not in refusal['reason']:
+            raise RuntimeError(f'Expected interrupted operation refusal: {refusal}')
+        recovery.rmdir()
+        remove = request('Remove')
+        search_path = env['PATH']
+        try:
+            env['PATH'] = str(root)
+            refusal = job({'Prepare': remove}, False)['Failed']
+            if refusal['possible_writes'] or 'Missing wally' not in refusal['reason']:
+                raise RuntimeError(f'Expected missing Wally refusal: {refusal}')
+        finally:
+            env['PATH'] = search_path
+        apply(request('Pin', version), f'@={version}')
+        apply(request('Pin', '1.5.0'), 'Downgrade')
+        if tomllib.loads(record.read_text())['dependencies']['Signals'] != 'sleitnick/signal@=1.5.0':
+            raise RuntimeError('Incorrect pin after downgrade')
+        alias = next((project / 'Packages').glob('Signals.lu*'))
+        contents = alias.read_bytes()
+        before = (lock.read_bytes(), record.read_bytes(), config.read_bytes())
+        alias.unlink()
+        restore = request('Restore')
+        lock.unlink()
+        if job({'Prepare': restore}, False)['Failed']['possible_writes'] or alias.exists():
+            raise RuntimeError('Missing lock was accepted')
+        lock.write_bytes(before[0])
+        extra = project / 'Packages' / 'local.luau'
+        extra.write_text('-- keep')
+        blocked = job({'Prepare': restore})['Prepared']
+        if not any('local.luau' in line for line in blocked['blockers']):
+            raise RuntimeError('Local file did not block restore')
+        extra.unlink()
+        apply(restore, 'Restore')
+        if alias.read_bytes() != contents or (lock.read_bytes(), record.read_bytes(), config.read_bytes()) != before:
+            raise RuntimeError('Restoration changed declarations, lock, or generated content')
+        apply(request('Remove'), 'Remove [dependencies]')
+        if alias.exists() or tomllib.loads(record.read_text())['dependencies'] or not alias.parent.is_dir():
+            raise RuntimeError('Last alias removal did not preserve the empty mount')
+        run(project, env, 'rojo', 'sourcemap', 'default.project.json')
+        return
 
     if target in ('install', 'first', 'server', 'dev'):
         if target == 'first':
@@ -140,6 +202,20 @@ def prove(root, binary, target):
                 or not any(b'export type' in p.read_bytes() for p in (project / directory).glob('Async.lu*'))):
             raise RuntimeError('Unexpected install effects')
         print('Verified exact installation, custom alias, recorded choice and stale review refusal.')
+        observed = json.loads(run(project, env, binary, 'updates', '--json').stdout)
+        local = next(e['local'] for e in observed['entries'] if e['local']['alias'] == 'Async')
+        remove = {'intent': 'Remove', 'project': observed['project'], 'local': local,
+                  'version': local['locked']}
+        proposal = job({'Prepare': remove})['Prepared']
+        if proposal['blockers'] or job({'Apply': proposal}) != 'Applied':
+            raise RuntimeError(f'Unexpected removal review: {proposal}')
+        remaining = tomllib.loads(record.read_text())
+        if (tomllib.loads(config.read_text())['packages'] or 'Async' in remaining[section]
+                or not (project / directory).is_dir() or any((project / directory).glob('Async.lu*'))
+                or (target != 'first' and remaining['dependencies']['Signals'] != 'sleitnick/signal@=1.5.0')):
+            raise RuntimeError('Removal disturbed another alias, lost a mount or left a saved choice')
+        run(project, env, 'rojo', 'sourcemap', 'default.project.json', '--output', 'sourcemap.json')
+        print(f'Verified {section} removal and surviving mounts.')
         return
 
     original = record.read_bytes()
@@ -189,7 +265,7 @@ def prove(root, binary, target):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
-    parser.add_argument('target', choices=['wally', 'rokit', 'install', 'first', 'server', 'dev'])
+    parser.add_argument('target', choices=['wally', 'rokit', 'install', 'first', 'server', 'dev', 'manage'])
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix='rproj-worker-proof-') as directory:
         prove(Path(directory), args.binary.resolve(strict=True), args.target)

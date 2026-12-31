@@ -119,6 +119,23 @@ fn edit(text: &str, section: &str, alias: &str, before: &str, after: &str) -> Re
     };
     let field = fields.get(alias).context("Missing selected alias")?;
     ensure!(field.get_ref() == before, "Selected declaration changed");
+    if after.is_empty() {
+        let mut expected: toml::Value = toml::from_str(text)?;
+        expected
+            .get_mut(section)
+            .and_then(toml::Value::as_table_mut)
+            .and_then(|table| table.remove(alias))
+            .context("Missing dependency table")?;
+        let span = field.span();
+        let start = text[..span.start].rfind('\n').map_or(0, |i| i + 1);
+        let mut result = text.to_owned();
+        result.replace_range(start..span.end, "");
+        ensure!(
+            toml::from_str::<toml::Value>(&result)? == expected,
+            "Remove this nonstandard declaration manually."
+        );
+        return Ok(result);
+    }
     if before == after {
         return Ok(text.to_owned());
     }
@@ -479,7 +496,23 @@ fn prepare(s: &Selection) -> Result<(Plan, Stage, Programs)> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')),
         "Unsupported alias for reviewed update"
     );
+    if s.local.is_package()
+        && let Some(path) = rproj_core::inspection::package_recovery(&s.project)?
+    {
+        anyhow::bail!(
+            "A previous package operation may be incomplete. Preserve and inspect {} before retrying.",
+            path.display()
+        );
+    }
+    if matches!(s.intent, Intent::Pin | Intent::Remove | Intent::Restore) {
+        let current = rproj_core::updates::inventory(&s.project)?;
+        ensure!(
+            current.entries.contains(&s.local),
+            "Dependency changed. Refresh the project."
+        );
+    }
     match s.intent {
+        Intent::Remove | Intent::Restore => {}
         Intent::Update => {
             let entry = crate::commands::updates::collect_selected(&s.project, &s.local)?;
             ensure!(
@@ -487,7 +520,7 @@ fn prepare(s: &Selection) -> Result<(Plan, Stage, Programs)> {
                 "Discovery is stale or unavailable; check for updates again"
             );
         }
-        Intent::Install => {
+        Intent::Install | Intent::Pin => {
             let source = s.local.source().map_err(anyhow::Error::msg)?;
             ensure!(
                 crate::commands::updates::release_lookup()(&source)?

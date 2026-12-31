@@ -182,19 +182,25 @@ impl Workbench {
         match self.section {
             Section::Dependencies => {
                 heading = heading.child(overview::count(snapshot.packages.len(), "package"));
-                body =
-                    body.child(self.dependencies(snapshot, compact, cx)).child(
-                        div()
-                            .h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .pt_3()
-                            .child(Button::new("add-package").label("Add package…").on_click(
-                                cx.listener(|this, _, w, cx| this.show_catalog(None, w, cx)),
-                            ))
-                            .child(self.composition_entry(cx))
-                            .child(self.updates_entry(cx)),
-                    );
+                body = body.child(self.dependencies(snapshot, compact, cx)).child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .pt_3()
+                        .child(
+                            Button::new("add-package")
+                                .when(self.selected_package.is_none(), |b| {
+                                    b.track_focus(&self.package_focus)
+                                })
+                                .label("Add package…")
+                                .on_click(
+                                    cx.listener(|this, _, w, cx| this.show_catalog(None, w, cx)),
+                                ),
+                        )
+                        .child(self.composition_entry(cx))
+                        .child(self.updates_entry(cx)),
+                );
             }
             Section::Tools => {
                 heading = heading.child(overview::count(snapshot.tools.len(), "project pin"));
@@ -382,6 +388,7 @@ impl Workbench {
             rproj_core::Realm::Server => format!("{} · Server", package.alias),
         };
         let row = disclosure(key.clone(), open, compact)
+            .when(open, |b| b.track_focus(&self.package_focus))
             .accessibility_label(format!("{name} · {version} · {status}"))
             .child(columns(
                 compact,
@@ -392,6 +399,7 @@ impl Workbench {
                 cx,
             ))
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.package_action = None;
                 this.selected_package = (!open).then(|| key.clone());
                 this.reset_package_list(this.package_list.item_count());
                 cx.notify();
@@ -444,7 +452,8 @@ impl Workbench {
                 cx,
             ))
             .child(pair("Resolved", format!("{version} · {lock}"), cx))
-            .child(pair("Package files", files, cx));
+            .child(pair("Package files", files, cx))
+            .child(self.manage_dependency(&package_key(package), cx));
         if let Some(path) = &package.presence.path {
             detail = detail.child(overview::path_label("package-files", path, true, cx));
         }

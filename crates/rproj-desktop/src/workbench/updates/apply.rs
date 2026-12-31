@@ -7,13 +7,25 @@ use rproj_core::updates::{
 #[cfg(test)]
 mod tests;
 
+fn action_label(s: &Selection) -> &'static str {
+    match s.intent {
+        Intent::Install => "Install",
+        Intent::Update => "Apply update",
+        Intent::Remove => "Remove",
+        Intent::Restore => "Restore files",
+        Intent::Pin if s.downgrade() => "Downgrade",
+        Intent::Pin => "Pin version",
+    }
+}
+
 #[derive(Default)]
 pub(in super::super) struct ReviewSession {
     pub(in super::super) support: Option<Result<(), String>>,
     picked: Option<Selection>,
+    failure: Option<(Selection, String)>,
     page: usize,
     pub(in super::super) plan: Option<Plan>,
-    pub(super) active: Option<(u64, Selection)>,
+    pub(in super::super) active: Option<(u64, Selection)>,
     dialog: bool,
     close_after: bool,
     confirmed: Option<u64>,
@@ -237,15 +249,16 @@ impl Workbench {
             let enabled = self.can_apply_update(plan);
             panel = panel.child(
                 Button::new("apply-reviewed-update")
-                    .label(if selected.intent == Intent::Install {
-                        "Install…"
-                    } else {
-                        "Apply update…"
-                    })
+                    .label(format!("{}…", action_label(&selected)))
                     .disabled(!enabled)
                     .on_click(cx.listener(|this, _, w, cx| this.confirm_reviewed_update(w, cx))),
             );
         } else {
+            if let Some((request, reason)) = &self.updates.apply.failure
+                && request == &selected
+            {
+                panel = panel.child(reason.clone());
+            }
             panel = panel.child(
                 Button::new("prepare-reviewed-update")
                     .label("Prepare review")
@@ -278,7 +291,13 @@ impl Workbench {
             s.version
         )));
         self.updates.apply.active = Some((id, s.clone()));
+        if op == Operation::ApplyReviewedUpdate && self.inspecting {
+            // Discard any poll started just before confirmation.
+            self.generation = self.generation.wrapping_add(1);
+            self.inspecting = false;
+        }
         self.updates.apply.picked = Some(s);
+        self.updates.apply.failure = None;
         self.updates.apply.plan = None;
         self.updates.apply.confirmed = None;
         let sender = self.sender.clone();
@@ -319,17 +338,32 @@ impl Workbench {
         w.open_alert_dialog(cx, move |dialog, _, _| {
             let (keep, apply, dismiss) = (entity.clone(), entity.clone(), entity.clone());
             let p = plan.clone();
+            let alias = p.selection.local.alias();
+            let version = &p.selection.version;
+            let change = match p.selection.intent {
+                Intent::Remove => {
+                    format!("Remove {alias} ({version}). Check code that imports this alias.")
+                }
+                Intent::Restore => {
+                    "Restore missing files for all dependencies using wally.lock.".into()
+                }
+                Intent::Pin if p.selection.downgrade() => {
+                    format!("Downgrade {alias} to {version}. Check for incompatible changes.")
+                }
+                _ => format!("{alias} → {version}."),
+            };
             dialog
-                .title(if p.selection.intent == Intent::Install {
-                    "Install reviewed package?"
-                } else {
-                    "Apply reviewed update?"
+                .title(match p.selection.intent {
+                    Intent::Install => "Install reviewed package?",
+                    Intent::Update => "Apply reviewed update?",
+                    Intent::Remove => "Remove this dependency?",
+                    Intent::Restore => "Restore missing package files?",
+                    Intent::Pin if p.selection.downgrade() => "Downgrade this dependency?",
+                    Intent::Pin => "Pin this version?",
                 })
                 .child(format!(
-                    "{} · {} → {}. {} reviewed changes and operations. {}",
+                    "{} · {change} {} reviewed changes and operations. {}",
                     overview::display_path(&p.selection.project),
-                    p.selection.local.alias(),
-                    p.selection.version,
                     p.changes.len(),
                     p.changes.last().map(String::as_str).unwrap_or_default()
                 ))
@@ -347,11 +381,7 @@ impl Workbench {
                         )
                         .child(
                             Button::new("update-confirm")
-                                .label(if p.selection.intent == Intent::Install {
-                                    "Install"
-                                } else {
-                                    "Apply update"
-                                })
+                                .label(action_label(&p.selection))
                                 .on_click(move |_, w, cx| {
                                     w.close_dialog(cx);
                                     let _ = apply.update(cx, |this, cx| {
@@ -423,6 +453,9 @@ impl Workbench {
             }
         };
         self.operations.finish(id, &outcome);
+        if let Err(message) = &outcome {
+            self.updates.apply.failure = Some((s.clone(), message.clone()));
+        }
         self.running = None;
         self.activity.flush();
         self.activity.append(&format!(
@@ -433,12 +466,31 @@ impl Workbench {
         ));
         self.activity.set_origin(None);
         if applying && outcome.is_ok() && self.current_package_request(&s) {
+            let selected = if s.intent == Intent::Remove {
+                self.snapshot.as_ref().and_then(|snapshot| {
+                    let index = snapshot
+                        .packages
+                        .iter()
+                        .position(|p| workspace::package_key(p) == key(&s.local))?;
+                    snapshot
+                        .packages
+                        .get(index + 1)
+                        .or_else(|| index.checked_sub(1).and_then(|i| snapshot.packages.get(i)))
+                        .map(workspace::package_key)
+                })
+            } else {
+                Some(key(&s.local))
+            };
             self.navigate(Section::Dependencies);
-            self.selected_package = Some(key(&s.local));
+            self.selected_package = selected;
+            self.focus_after_package_change = true;
         }
         if applying || outcome.is_err() {
             if let Some(project) = self.updates.projects.get_mut(&s.project) {
                 let message = outcome.as_ref().err().cloned().unwrap_or_else(|| {
+                    if s.intent == Intent::Remove {
+                        return format!("Removed {}. Check for updates again.", s.local.alias());
+                    }
                     format!(
                         "Verified {} {}. Check for updates again.",
                         s.local.alias(),

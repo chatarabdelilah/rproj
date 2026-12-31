@@ -386,6 +386,27 @@ project or CI changes. Confirm only after reviewing the package source. Stop
 Watch and Serve before applying. Desktop returns to the installed alias in
 **Dependencies**. These changes are available in Windows source builds.
 
+To manage a declared package, expand its row in **Dependencies**. Check
+the declaration, locked version and installed files separately.
+
+1. **Change version** pins a stable release exactly. Check the downgrade
+   warning and your callers before choosing an older version.
+2. **Update** opens the existing update checker. Check for updates and review
+   the compatible or latest stable release.
+3. **Restore files** rebuilds missing generated files across the project.
+   Restore a missing or inconsistent `wally.lock` from version control first.
+   Preserve local edits outside generated folders before trying again.
+4. **Remove** deletes one direct alias. The review shows packages still needed
+   by other dependencies. Check source that imports the alias. Use the grouped
+   editor for dependencies owned by a testing capability.
+
+Choose **Prepare review** and inspect the proposed changes. Press `Esc` in
+the confirmation to keep reviewing. If Overview reports an interrupted
+operation, preserve the project and the reported `.rproj-update-*` directory.
+Compare its saved originals with the current files before repairing the
+project. Move the recovery directory outside the project after reconciliation.
+Refresh and prepare a new review.
+
 Expand a recognized package in **Dependencies** and choose **View in Catalog**.
 Use **Copy** for the plain Luau example. Adjust imports for the aliases and realms
 in `wally.toml`. **Dependencies** returns to the expanded package from any related guide.

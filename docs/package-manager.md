@@ -150,3 +150,33 @@ and an intervening edit to `rproj.toml`. These placement checks ran through
 the private worker. Only the shared installation used the native window.
 Controlled tests covered duplicate mounts, reserved aliases, catalog
 records, registry-only records and grouped edits.
+
+## Management Evidence
+
+On December 30, 2026, a Windows source build based on `299adcb` ran in a
+real `1120 × 780` GPUI window. **Change version** listed four stable Promise
+releases. The downgrade review showed the exact pin. Pressing `Esc` left
+`4.0.0` on disk. Confirming the downgrade installed `3.2.1` and preserved
+the declaration comment. After moving the generated alias out of the
+disposable project, Refresh showed missing files. **Restore files** recreated
+the original bytes. Enter kept the removal review open without applying it.
+Confirming removal preserved both TOML comments, the empty shared mount and
+the root lock entry. After restart the grouped editor showed Promise unchecked.
+
+A second project declared `Lib` and `Renderer`. Removing `Lib` kept
+`jsdotlua/react@17.2.1` in the index as the review predicted. The remaining
+`Renderer` alias still referenced `jsdotlua/react-roblox@=17.2.1`. A refresh
+during Apply initially lost the surviving row. After the fix, the same
+removal expanded `Renderer` and pressing Enter collapsed it. Running
+`rproj upgrade --yes` after removal preserved both projects' manifests,
+locks, project records and default Rojo files, plus the surviving alias.
+
+The Windows [worker proof](../scripts/prove-reviewed-update-worker.py)
+used a Unicode project path. It upgraded Signal from `1.5.0` to `2.0.3`,
+downgraded it, restored an alias without changing the lock or either
+manifest, and removed the last alias. A missing Wally executable, absent
+lock, extra local file and simulated interrupted operation each prevented
+the affected action. The installation cases also removed the custom
+alias in each realm and regenerated a Rojo sourcemap. Automated tests
+checked Jest and TestEZ protection, optional mounts, stale project selection,
+server placement and recovery detection. No process was forcibly interrupted.

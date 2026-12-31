@@ -1,5 +1,6 @@
 use super::*;
 mod install;
+mod manage;
 use crate::steps::wally;
 use serde_json::Value;
 use std::{
@@ -199,6 +200,8 @@ impl PackageStage {
         let manifest = text(&project.join("wally.toml"))?;
         let config: toml::Value = toml::from_str(&manifest)?;
         let adding = s.intent == Intent::Install;
+        let removing = s.intent == Intent::Remove;
+        let restoring = s.intent == Intent::Restore;
         let empty = ["dependencies", "server-dependencies", "dev-dependencies"]
             .iter()
             .all(|section| {
@@ -215,7 +218,11 @@ impl PackageStage {
             current
         };
         let folder = tempfile::tempdir()?;
-        let exact = if adding {
+        let exact = if restoring {
+            manifest.clone()
+        } else if removing {
+            edit(&manifest, realm, alias, declaration, "")?
+        } else if adding {
             wally::add_declaration(&manifest, realm, alias, &s.declaration()?)?
         } else {
             edit(
@@ -226,14 +233,15 @@ impl PackageStage {
                 &format!("{package}@={}", s.version),
             )?
         };
-        let reviewed = if adding {
+        let reviewed = if s.intent != Intent::Update {
             exact.clone()
         } else {
             edit(&manifest, realm, alias, declaration, &s.declaration()?)?
         };
-        let edits = if adding {
+        let edits = if s.intent != Intent::Update {
             install::plan(s, &config, &reviewed, &mut files, pending)?
         } else {
+            manage::protect_update(s, &mut files)?;
             BTreeMap::new()
         };
         let source = source_tree(project, files.contains_key("jest.project.json"))?;
@@ -259,7 +267,7 @@ impl PackageStage {
                 );
             }
         }
-        let install = |name: &str, decl: &str, lock: &str| -> Result<PathBuf> {
+        let install = |name: &str, decl: &str, lock: &str| -> Result<(PathBuf, Option<String>)> {
             let dir = folder.path().join(name);
             fs::create_dir(&dir)?;
             copy_tree(project, &dir, &source)?;
@@ -273,7 +281,37 @@ impl PackageStage {
                 fs::write(dir.join("default.project.json"), rojo)?;
             }
             programs.run("wally", &dir, &["install"])?;
+            let verify_placement = || -> Result<()> {
+                if adding && name != "old" && realm == "server-dependencies" {
+                    install::verify_server(&dir, alias)?;
+                }
+                if restoring
+                    && let Some(server) = config
+                        .get("server-dependencies")
+                        .and_then(toml::Value::as_table)
+                {
+                    for alias in server.keys() {
+                        install::verify_server(&dir, alias)?;
+                    }
+                }
+                Ok(())
+            };
             wally::ensure_sync_mounts(&dir, "default.project.json")?;
+            programs.run(
+                "rojo",
+                &dir,
+                &[
+                    "sourcemap",
+                    "default.project.json",
+                    "--output",
+                    "sourcemap.json",
+                ],
+            )?;
+            verify_placement()?;
+            // Older reviews wrote the production map even for Jest projects.
+            let production_map = file_state(&dir.join("sourcemap.json"), false)?.content;
+            // As in Watch, retype against the active test tree. Production
+            // need not expose the development packages to clients.
             let jest = "jest.project.json";
             if let Some(expected) = files.get(jest) {
                 let original = text(&project.join(jest))?;
@@ -295,22 +333,7 @@ impl PackageStage {
                         &["sourcemap", jest, "--output", "sourcemap.json"],
                     )
                     .context("Rojo could not validate jest.project.json")?;
-                if adding && name != "old" && realm == "server-dependencies" {
-                    install::verify_server(&dir, alias)?;
-                }
-            }
-            programs.run(
-                "rojo",
-                &dir,
-                &[
-                    "sourcemap",
-                    "default.project.json",
-                    "--output",
-                    "sourcemap.json",
-                ],
-            )?;
-            if adding && name != "old" && realm == "server-dependencies" {
-                install::verify_server(&dir, alias)?;
+                verify_placement()?;
             }
             let mut args = vec!["-s", "sourcemap.json"];
             // Rojo requires even empty mounts. Only populated Wally trees
@@ -322,9 +345,9 @@ impl PackageStage {
             if args.len() > 2 {
                 programs.run("wally-package-types", &dir, &args)?;
             }
-            Ok(dir)
+            Ok((dir, production_map))
         };
-        let baseline = install("old", &manifest, &lock)?;
+        let (baseline, production_map) = install("old", &manifest, &lock)?;
         let lock = if first_install {
             text(&baseline.join("wally.lock"))?
         } else {
@@ -335,16 +358,11 @@ impl PackageStage {
             "Current Wally lock cannot be reproduced"
         );
         let old = packages(&baseline)?;
-        for p in old.keys() {
-            if let Some(base) = p.components().next()
-                && installed.contains_key(Path::new(base.as_os_str()))
-                && !installed.contains_key(p)
-            {
-                pending.blockers.push(format!(
-                    "Missing path in installed directory: {}",
-                    p.display()
-                ));
-            }
+        let missing = manage::missing_paths(&old, &installed, restoring);
+        if restoring {
+            pending.changes.extend(missing);
+        } else {
+            pending.blockers.extend(missing);
         }
         for (p, e) in &installed {
             if old.get(p).is_none_or(|other| other.content != e.content) {
@@ -357,15 +375,30 @@ impl PackageStage {
             && file_state(&baseline.join("sourcemap.json"), false)?.content
                 != files["sourcemap.json"].content
         {
-            pending.blockers.push("sourcemap.json differs from the generated baseline; preserve or resolve it before Apply".into());
+            if files.contains_key("jest.project.json")
+                && production_map == files["sourcemap.json"].content
+            {
+                pending.changes.push("Refresh the generated production sourcemap.json using jest.project.json, as in Watch.".into());
+            } else {
+                pending.blockers.push("sourcemap.json differs from the generated baseline; preserve or resolve it before Apply".into());
+            }
         }
-        let candidate = install("selected", &exact, &lock)?;
+        if restoring {
+            if files["sourcemap.json"].id.is_none() {
+                pending.changes.push("Restore sourcemap.json.".into());
+            }
+            ensure!(
+                !pending.changes.is_empty() || !pending.blockers.is_empty(),
+                "No generated files are missing."
+            );
+        }
+        let (candidate, _) = install("selected", &exact, &lock)?;
         let new_lock = text(&candidate.join("wally.lock"))?;
-        let replay = install("reviewed", &reviewed, &new_lock)?;
+        let (replay, _) = install("reviewed", &reviewed, &new_lock)?;
         let new = packages(&candidate)?;
         let replayed = packages(&replay)?;
         let proof = rproj_core::updates::inventory(&replay)?;
-        ensure!(proof.entries.iter().any(|e|matches!(e,Local::Package{alias:a, realm:r,locked:Some(v),presence:rproj_core::PresenceState::Present,resolution:rproj_core::ResolutionState::Resolved,..} if a==alias && r==realm && v==&s.version)),"Selected package has no verified installed alias and index");
+        manage::verify_packages(s, &proof.entries)?;
         ensure!(
             text(&replay.join("wally.lock"))? == new_lock && contents(&new) == contents(&replayed),
             "Cannot reproduce the selected lock and generated package files"
@@ -391,13 +424,29 @@ impl PackageStage {
             realms.keys().eq(before.keys())
                 && realms
                     .keys()
+                    .filter(|key| !removing || *key != alias)
                     .eq(after.keys().filter(|key| !adding || *key != alias)),
             "Direct declarations do not match the lockfile root"
         );
-        ensure!(
-            after.get(alias) == Some(&format!("{package}@{}", s.version)),
-            "Resolver did not install the selected version"
-        );
+        if removing {
+            ensure!(
+                !after.contains_key(alias),
+                "Resolver retained the removed alias."
+            );
+        } else {
+            ensure!(
+                after.get(alias) == Some(&format!("{package}@{}", s.version)),
+                "Resolver did not install the selected version"
+            );
+        }
+        if restoring {
+            ensure!(
+                old_graph == new_graph && contents(&old) == contents(&new),
+                "Restore would change the locked graph or generated baseline."
+            );
+            // Wally can normalize comments or ordering. Preserve the original lock bytes.
+            fs::write(replay.join("wally.lock"), &lock)?;
+        }
         for key in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
             if key != alias && before.get(key) != after.get(key) {
                 pending.blockers.push(format!(
@@ -408,7 +457,30 @@ impl PackageStage {
                 ));
             }
         }
-        pending.changes.push(if adding {
+        if s.downgrade() {
+            pending.changes.insert(
+                0,
+                format!(
+                    "Downgrade {alias} to {}. Check callers for incompatible changes.",
+                    s.version
+                ),
+            );
+        }
+        let summary = if restoring {
+            "Keep every declaration and the original wally.lock. Rebuild missing files across this project.".into()
+        } else if removing {
+            for entry in new_graph
+                .iter()
+                .filter(|v| v.starts_with(&format!("{package}@")) && !v.contains(' '))
+            {
+                pending.changes.push(format!(
+                    "Keep {entry} because another dependency still requires it."
+                ));
+            }
+            format!(
+                "Remove [{realm}] {alias} = \"{declaration}\". Check source that requires this alias."
+            )
+        } else if adding {
             format!(
                 "Add {alias} = \"{}\" to wally.toml [{realm}].",
                 s.declaration()?
@@ -418,7 +490,8 @@ impl PackageStage {
                 "wally.toml [{realm}] {alias}: {declaration} → {}",
                 s.declaration()?
             )
-        });
+        };
+        pending.changes.push(summary);
         pending.changes.extend(
             old_graph
                 .difference(&new_graph)
@@ -434,7 +507,7 @@ impl PackageStage {
         pending.outputs = digest(&(
             &edits,
             reviewed,
-            new_lock,
+            if restoring { &lock } else { &new_lock },
             contents(&replayed),
             file_state(&replay.join("sourcemap.json"), false)?.content,
         ))?;
@@ -569,6 +642,7 @@ impl PackageStage {
                 "Installed package tree differs from review"
             );
             self.verify_inputs(project, &expected_files)?;
+            manage::verify_packages(s, &rproj_core::updates::inventory(project)?.entries)?;
             for &name in &targets {
                 if self.files[name] != expected_files[name] {
                     let backup = staging.path().join("previous-files").join(name);
