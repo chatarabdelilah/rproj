@@ -89,6 +89,41 @@ fn stale_missing_targets_and_tampered_plans_are_refused_before_mutation() {
 }
 
 #[test]
+fn editor_settings_are_stable_across_builds_and_user_formatting() {
+    let root = fixture();
+    fs::write(
+        root.path().join("rproj.toml"),
+        "mode='expert'\npackage_workflow='none'\n[capabilities]\neditor='vscode'\n",
+    )
+    .unwrap();
+    vscode::ensure_project_settings(root.path()).unwrap();
+    let path = root.path().join(".vscode/settings.json");
+    let generated = fs::read_to_string(&path).unwrap();
+    let sorted: BTreeMap<_, _> = vscode::project_settings().into_iter().collect();
+    assert_eq!(
+        generated,
+        format!("{}\n", serde_json::to_string_pretty(&sorted).unwrap())
+    );
+
+    // Keep an unrelated object, custom key order and line endings exactly as supplied.
+    let custom = format!(
+        "{{\r\n  \"z.custom\": {{\"z\":1,\"a\":[2,1]}},{}",
+        generated.strip_prefix('{').unwrap().replace('\n', "\r\n")
+    );
+    fs::write(&path, &custom).unwrap();
+    let prepared = prepare(root.path()).unwrap();
+    assert!(
+        !prepared
+            .plan
+            .rewrites
+            .iter()
+            .any(|r| r.relative == ".vscode/settings.json")
+    );
+    prepared.execute().unwrap();
+    assert_eq!(fs::read_to_string(&path).unwrap(), custom);
+}
+
+#[test]
 fn mutation_boundary_precedes_staging_and_failure_replaces_no_targets() {
     let root = fixture();
     fs::write(

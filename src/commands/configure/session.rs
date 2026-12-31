@@ -103,10 +103,11 @@ mod tests {
             .unwrap(),
             "# team\ncolumn_width = 120   # keep\ncustom = 'yes'\n"
         );
-        let values = serde_json::from_str(r#"{"custom":[1,2],"luau-lsp.plugin.enabled":false,"luau-lsp.studioPlugin.enabled":true}"#).unwrap();
+        let text = r#"{"custom":[1,2],"luau-lsp.plugin.enabled":false,"luau-lsp.studioPlugin.enabled":true}"#;
         assert_eq!(
-            crate::steps::vscode::merge_settings_values(
-                values,
+            crate::steps::vscode::merged_settings(
+                std::path::Path::new(".vscode/settings.json"),
+                text,
                 &[("editor.formatOnSave", json!(true))]
             )
             .unwrap(),

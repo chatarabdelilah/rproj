@@ -547,11 +547,9 @@ fn plan_for(
 
     if wants(".vscode/settings.json") {
         let original = upgrade.read(project_dir, ".vscode/settings.json")?;
-        let settings = vscode::merge_settings_values(
-            vscode::parse_settings(
-                &project_dir.join(".vscode/settings.json"),
-                original.as_deref().unwrap_or(""),
-            )?,
+        let settings = vscode::merged_settings(
+            &project_dir.join(".vscode/settings.json"),
+            original.as_deref().unwrap_or(""),
             &vscode::project_settings(),
         )?;
         push(
