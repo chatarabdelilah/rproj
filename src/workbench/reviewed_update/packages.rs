@@ -358,18 +358,11 @@ impl PackageStage {
             "Current Wally lock cannot be reproduced"
         );
         let old = packages(&baseline)?;
-        for p in old.keys() {
-            if restoring && !installed.contains_key(p) {
-                pending.changes.push(format!("Restore {}", p.display()));
-                continue;
-            }
-            // An empty mount alone has no generated code to restore.
-            if !installed.contains_key(p) && p.components().count() > 1 {
-                pending.blockers.push(format!(
-                    "Missing path in installed directory. Restore files first: {}",
-                    p.display()
-                ));
-            }
+        let missing = manage::missing_paths(&old, &installed, restoring);
+        if restoring {
+            pending.changes.extend(missing);
+        } else {
+            pending.blockers.extend(missing);
         }
         for (p, e) in &installed {
             if old.get(p).is_none_or(|other| other.content != e.content) {

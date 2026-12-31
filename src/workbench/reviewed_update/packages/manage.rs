@@ -161,9 +161,58 @@ pub(super) fn verify_packages(s: &Selection, entries: &[Local]) -> Result<()> {
     Ok(())
 }
 
+/// Keep the IPC preview short even for a fresh checkout. The input and
+/// output digests still cover every path in the installed and staged trees.
+pub(super) fn missing_paths(old: &Tree, installed: &Tree, restoring: bool) -> Vec<String> {
+    let mut preview = Vec::new();
+    let action = if restoring {
+        "Restore"
+    } else {
+        "Restore files first. Missing"
+    };
+    for dir in DIRS {
+        let mut missing = old.keys().filter(|path| {
+            path.starts_with(dir)
+                // An empty mount alone has no generated code to restore.
+                && (restoring || path.components().count() > 1)
+                && !installed.contains_key(*path)
+        });
+        for path in missing.by_ref().take(3) {
+            preview.push(format!("{action} {}", path.display()));
+        }
+        let more = missing.count();
+        if more > 0 {
+            preview.push(format!("{action} {more} more paths under {dir}/."));
+        }
+    }
+    preview
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_restore_has_a_bounded_preview_for_each_realm() {
+        let state = FileState {
+            id: None,
+            content: None,
+        };
+        let mut old = Tree::new();
+        for i in 0..20_000 {
+            old.insert(
+                Path::new("Packages").join(format!("module{i}.lua")),
+                state.clone(),
+            );
+        }
+        old.insert("DevPackages/Test.lua".into(), state);
+        for restoring in [false, true] {
+            let preview = missing_paths(&old, &Tree::new(), restoring);
+            assert_eq!(preview.len(), 5);
+            assert!(preview[3].contains("19997 more paths under Packages/"));
+            assert!(preview[4].contains("Test.lua"));
+        }
+    }
 
     #[test]
     fn enabled_runners_protect_custom_aliases_but_allow_repair() {
