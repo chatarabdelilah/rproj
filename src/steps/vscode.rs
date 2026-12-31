@@ -72,20 +72,6 @@ fn locate_code() -> Result<CodeInvocation> {
     }
 }
 
-/// The project's `.vscode/settings.json`, or an empty object when there
-/// isn't one.
-///
-/// Separate from `merge_settings` so `rproj configure` can hit the same
-/// refusal *before* asking thirteen questions rather than after.
-pub fn read_settings(project_dir: &Path) -> Result<serde_json::Map<String, Value>> {
-    let path = project_dir.join(".vscode").join("settings.json");
-    if !path.exists() {
-        return Ok(serde_json::Map::new());
-    }
-    let text = fs::read_to_string(&path)?;
-    parse_settings(&path, &text)
-}
-
 pub(crate) fn parse_settings(path: &Path, text: &str) -> Result<serde_json::Map<String, Value>> {
     if text.trim().is_empty() {
         return Ok(serde_json::Map::new());
@@ -104,38 +90,44 @@ pub(crate) fn parse_settings(path: &Path, text: &str) -> Result<serde_json::Map<
     }
 }
 
-/// Merges `entries` into the project's `.vscode/settings.json`.
-///
-/// Merging rather than replacing matters: the file routinely holds
-/// unrelated editor preferences, and more than one thing writes to it
-/// (`rproj new`'s scaffold and every `rproj configure` run targeting a VS
-/// Code tool), so each write has to leave the other keys alone.
-pub fn merge_settings(project_dir: &Path, entries: &[(&str, Value)]) -> Result<()> {
-    let merged = merged_settings(project_dir, entries)?;
+pub fn ensure_project_settings(project_dir: &Path) -> Result<()> {
     let dir = project_dir.join(".vscode");
-    fs::create_dir_all(&dir)?;
     let path = dir.join("settings.json");
+    let original = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error.into()),
+    };
+    let merged = merged_settings(&path, &original, &project_settings())?;
+    if merged == original {
+        return Ok(());
+    }
+    fs::create_dir_all(&dir)?;
     fs::write(&path, merged).with_context(|| format!("failed to write {}", path.display()))?;
     ui::ok("wrote .vscode/settings.json");
     Ok(())
 }
 
-/// What `merge_settings` *would* write, without writing it.
-///
-/// `rproj upgrade` needs this to tell whether a file would actually change
-/// before offering to rewrite it - "up to date" has to mean something.
-pub fn merged_settings(project_dir: &Path, entries: &[(&str, Value)]) -> Result<String> {
-    merge_settings_values(read_settings(project_dir)?, entries)
-}
-
-pub(crate) fn merge_settings_values(
-    mut settings: serde_json::Map<String, Value>,
+/// Merge from the captured text so an unchanged review preserves the original bytes.
+pub(crate) fn merged_settings(
+    path: &Path,
+    text: &str,
     entries: &[(&str, Value)],
 ) -> Result<String> {
+    let original = parse_settings(path, text)?;
+    let mut settings = original.clone();
     for (key, value) in entries {
         settings.insert((*key).to_string(), value.clone());
     }
     drop_superseded(&mut settings);
+    if settings == original {
+        return Ok(text.to_owned());
+    }
+    // Desktop enables serde_json's preserve_order feature. Give fresh projects the
+    // same key order in both builds without sorting existing user preferences.
+    if original.is_empty() {
+        settings.sort_keys();
+    }
     Ok(format!(
         "{}\n",
         serde_json::to_string_pretty(&Value::Object(settings))?
@@ -166,12 +158,6 @@ fn drop_superseded(settings: &mut serde_json::Map<String, Value>) {
             settings.remove(*old);
         }
     }
-}
-
-/// Writes the editor settings a scaffolded project needs on top of the
-/// extension defaults.
-pub fn ensure_project_settings(project_dir: &Path) -> Result<()> {
-    merge_settings(project_dir, &project_settings())
 }
 
 /// The editor settings a scaffolded project needs on top of the extension

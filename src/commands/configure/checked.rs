@@ -122,8 +122,9 @@ fn merge(
     let text = context.original.as_deref().unwrap_or("");
     let merged = match tool.target {
         ConfigTarget::ProjectToml { .. } => tool_settings::checked_toml_merge(text, &answers)?,
-        ConfigTarget::VsCodeSettings => vscode::merge_settings_values(
-            vscode::parse_settings(&context.project.join(tool.target.relative()), text)?,
+        ConfigTarget::VsCodeSettings => vscode::merged_settings(
+            &context.project.join(tool.target.relative()),
+            text,
             &answers
                 .iter()
                 .map(|(s, v)| (s.key, v.clone()))
