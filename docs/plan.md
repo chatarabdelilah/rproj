@@ -1,6 +1,6 @@
 # rproj Roadmap
 
-Updated December 30, 2026. Keep current decisions and open checks here. Put dated
+Updated December 31, 2026. Keep current decisions and open checks here. Put dated
 delivery evidence in release notes, acceptance records or the relevant PR.
 
 ## Current State
@@ -56,8 +56,10 @@ one observed package or tool update at a time.
 The [Package Manager design](package-manager.md) covers public Wally discovery
 and reviewed changes in existing rproj Wally projects on Windows. Source builds
 support [on-demand search, installation and dependency management](../README.md#catalog).
-Review exact pins, downgrades, updates, removal and locked file restoration
-in Desktop. Windows acceptance and the final handoff are next.
+Desktop supports exact pins, downgrades, updates, removal and locked file
+restoration. The [Windows acceptance record](package-manager.md#windows-acceptance)
+separates native runs, live tools and controlled recovery checks. These
+changes are unreleased.
 
 ## Scope Removed
 

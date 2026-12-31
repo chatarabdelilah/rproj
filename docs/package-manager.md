@@ -180,3 +180,47 @@ the affected action. The installation cases also removed the custom
 alias in each realm and regenerated a Rojo sourcemap. Automated tests
 checked Jest and TestEZ protection, optional mounts, stale project selection,
 server placement and recovery detection. No process was forcibly interrupted.
+
+## Windows Acceptance
+
+The first four milestones landed on `main` through the following PRs.
+The table identifies each merged revision and its main CI run.
+
+| Milestone | PR | Merge | Main CI run |
+| --- | --- | --- | --- |
+| Design | #300 | `da4ee86` | `52673308871` |
+| Discovery | #301 | `95cd0c9` | `52729350009` |
+| Installation | #302 | `299adcb` | `52843867325` |
+| Management | #303 | `e850778` | `52887780432` |
+
+The Windows checks above used separate preferences and disposable projects.
+The CLI checks included `rproj info promise`, `rproj updates --json` and
+`rproj upgrade --yes`. The update report returned no entries after the
+last removal. The private reviewed worker uses protocol `3`. Install Desktop
+and its matching CLI together.
+
+The `dev` case uses a disposable Jest configuration with a separate
+development mount. A modified production sourcemap blocked restoration.
+The reproducible older production map was accepted for migration. The
+restored alias matched its original bytes. The new map matched an independent
+Rojo run against `jest.project.json`. The production tree stayed unchanged.
+This checks package placement and generated files without executing Jest.
+
+The [worker test](../src/workbench/reviewed_update/tests.rs) submits Apply
+for a Unicode project path. It uses a controlled Watch session and an active
+Serve reservation. Both refused the change before staging, identified the
+conflicting operation and left the project unchanged. These checks use
+Windows ownership locks without launching a live Watch or Studio session.
+The interruption check simulates a retained recovery directory on reopen.
+Network cancellation discards results immediately. A bounded HTTP read
+already in progress can finish before another lookup starts.
+
+Run the live worker checks from a Windows checkout with Python 3.11 or
+newer and the project tools on PATH. Pass the built CLI and one case to
+[the proof script](../scripts/prove-reviewed-update-worker.py). The cases
+are `install`, `first`, `server`, `dev`, `manage` and `wally`.
+
+```powershell
+cargo build --locked --bin rproj
+python -B scripts/prove-reviewed-update-worker.py target/debug/rproj.exe manage
+```

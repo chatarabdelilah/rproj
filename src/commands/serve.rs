@@ -33,6 +33,15 @@ mod tests;
 pub(crate) use background::internal_entry;
 pub(crate) use compatibility::{Access, before_save, build_guard, guard};
 
+#[cfg(test)]
+pub(crate) fn with_active_serve(root: &std::path::Path, check: impl FnOnce()) {
+    let _active = compatibility::Gate::start(root)
+        .unwrap()
+        .publish(&root.join("default.project.json"), &[])
+        .unwrap();
+    check();
+}
+
 fn runtime() -> Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_current_thread()
         .enable_all()

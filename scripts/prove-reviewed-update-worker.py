@@ -202,6 +202,45 @@ def prove(root, binary, target):
                 or not any(b'export type' in p.read_bytes() for p in (project / directory).glob('Async.lu*'))):
             raise RuntimeError('Unexpected install effects')
         print('Verified exact installation, custom alias, recorded choice and stale review refusal.')
+        if target == 'dev':
+            # Exercise the older production sourcemap with a Jest-only mount.
+            saved = config.read_bytes()
+            production = rojo.read_bytes()
+            original_map = (project / 'sourcemap.json').read_bytes()
+            inactive.write_bytes(production)
+            run(project, env, 'rojo', 'sourcemap', inactive.name, '--output', 'sourcemap.json')
+            expected_map = (project / 'sourcemap.json').read_bytes()
+            del tree['tree']['ReplicatedStorage']['devPackages']
+            rojo.write_text(json.dumps(tree))
+            config.write_text('mode = "expert"\npackage_workflow = "wally"\n'
+                              'packages = ["charm", "jest", "jest-globals"]\n[capabilities]\ntest = "jest-roblox"\n')
+            run(project, env, 'rojo', 'sourcemap', rojo.name, '--output', 'sourcemap.json')
+            sourcemap = project / 'sourcemap.json'
+            legacy = sourcemap.read_bytes()
+            alias = next((project / directory).glob('Async.lu*'))
+            contents = alias.read_bytes()
+            alias.unlink()
+            report = json.loads(run(project, env, binary, 'updates', '--json').stdout)
+            dependency = next(e['local'] for e in report['entries'] if e['local']['alias'] == 'Async')
+            restore = {'intent': 'Restore', 'project': report['project'], 'local': dependency,
+                       'version': dependency['locked']}
+            sourcemap.write_bytes(legacy + b'\n')
+            blocked = job({'Prepare': restore})['Prepared']
+            if not any('sourcemap.json' in b for b in blocked['blockers']):
+                raise RuntimeError('Modified production sourcemap was accepted')
+            sourcemap.write_bytes(legacy)
+            proposal = job({'Prepare': restore})['Prepared']
+            if proposal['blockers'] or not any('jest.project.json' in c for c in proposal['changes']):
+                raise RuntimeError(f'Unexpected Jest restore review: {proposal}')
+            before = rojo.read_bytes()
+            if (job({'Apply': proposal}) != 'Applied' or alias.read_bytes() != contents
+                    or rojo.read_bytes() != before or sourcemap.read_bytes() != expected_map):
+                raise RuntimeError('Jest restore changed production mounts or generated the wrong file')
+            print('Verified restoration with an isolated development mount and legacy sourcemap.')
+            sourcemap.write_bytes(original_map)
+            config.write_bytes(saved)
+            rojo.write_bytes(production)
+            inactive.write_bytes(b'{"tree":{}}\n')
         observed = json.loads(run(project, env, binary, 'updates', '--json').stdout)
         local = next(e['local'] for e in observed['entries'] if e['local']['alias'] == 'Async')
         remove = {'intent': 'Remove', 'project': observed['project'], 'local': local,
