@@ -20,6 +20,44 @@ fn new_aliases_respect_catalog_identity_in_every_realm() {
 }
 
 #[test]
+fn reviewed_management_binds_the_locked_alias_and_marks_downgrades() {
+    let mut s = Selection {
+        project: "Example".into(),
+        local: package("^1.0.0"),
+        version: "1.1.0".into(),
+        intent: Intent::Pin,
+    };
+    assert!(s.downgrade());
+    assert_eq!(s.declaration().unwrap(), "sample/signals@=1.1.0");
+    for intent in [Intent::Remove, Intent::Restore] {
+        s.intent = intent;
+        s.version = "1.1.0".into();
+        assert!(s.declaration().is_err());
+        s.version = "1.2.0".into();
+        assert_eq!(s.declaration().unwrap(), "sample/signals@^1.0.0");
+    }
+}
+
+#[test]
+fn existing_prereleases_can_be_restored_or_removed_but_not_selected() {
+    let mut local = package("=1.2.0-beta.1");
+    if let Local::Package { locked, .. } = &mut local {
+        *locked = Some("1.2.0-beta.1".into());
+    }
+    let mut s = Selection {
+        project: "Example".into(),
+        local,
+        version: "1.2.0-beta.1".into(),
+        intent: Intent::Pin,
+    };
+    assert!(s.declaration().is_err());
+    for intent in [Intent::Remove, Intent::Restore] {
+        s.intent = intent;
+        assert_eq!(s.declaration().unwrap(), "sample/signals@=1.2.0-beta.1");
+    }
+}
+
+#[test]
 fn install_requires_safe_module_names_and_exact_stable_versions() {
     let choose = |alias: &str, version: &str| {
         Selection::install(

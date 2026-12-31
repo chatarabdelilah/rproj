@@ -5,7 +5,7 @@ use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub const PROTOCOL: u32 = 2;
+pub const PROTOCOL: u32 = 3;
 #[cfg(test)]
 mod tests;
 
@@ -14,6 +14,9 @@ pub enum Intent {
     #[default]
     Update,
     Install,
+    Pin,
+    Remove,
+    Restore,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +29,17 @@ pub struct Selection {
 }
 
 impl Selection {
+    pub fn downgrade(&self) -> bool {
+        let Local::Package {
+            locked: Some(old), ..
+        } = &self.local
+        else {
+            return false;
+        };
+        self.intent == Intent::Pin
+            && matches!((Version::parse(&self.version), Version::parse(old)), (Ok(to), Ok(from)) if to.cmp_precedence(&from).is_lt())
+    }
+
     /// An install proposes an absent alias. The worker must check the actual
     /// registry, manifest, mounts and package graph before accepting this proposal.
     pub fn install(
@@ -59,7 +73,9 @@ impl Selection {
     pub fn declaration(&self) -> Result<String> {
         self.local.source().map_err(anyhow::Error::msg)?;
         let target = Version::parse(&self.version)?;
-        ensure!(target.pre.is_empty(), "Choose a stable release");
+        if !matches!(self.intent, Intent::Remove | Intent::Restore) {
+            ensure!(target.pre.is_empty(), "Choose a stable release");
+        }
         if self.intent == Intent::Install {
             let Local::Package {
                 alias,
@@ -110,6 +126,7 @@ impl Selection {
         }
         match &self.local {
             Local::Tool { declaration, .. } => {
+                ensure!(self.intent == Intent::Update, "Choose a Wally dependency.");
                 let (repo, pin) = declaration.split_once('@').context("Invalid tool pin")?;
                 let old = Version::parse(pin.trim_start_matches('v'))?;
                 ensure!(
@@ -131,6 +148,24 @@ impl Selection {
                     "Unknown locked version"
                 );
                 let old = Version::parse(locked.as_deref().context("Missing locked version")?)?;
+                match self.intent {
+                    Intent::Remove | Intent::Restore => {
+                        ensure!(target == old, "The selected lock version changed.");
+                        return Ok(declaration.clone());
+                    }
+                    Intent::Pin => {
+                        let pin = format!(
+                            "{}@={target}",
+                            package.as_deref().context("Unknown package")?
+                        );
+                        ensure!(
+                            &pin != declaration || old != target,
+                            "Already pinned to this version."
+                        );
+                        return Ok(pin);
+                    }
+                    _ => {}
+                }
                 ensure!(
                     target.cmp_precedence(&old).is_gt(),
                     "Choose a newer package release"

@@ -216,6 +216,27 @@ pub(crate) fn inspect_with_registry(path: &Path) -> Result<(ProjectSnapshot, Opt
     inspect_project(path).map(|(snapshot, registry, _)| (snapshot, registry))
 }
 
+/// Return a pending package operation without following links or opening
+/// arbitrary contents left by another process. Recovery is always explicit.
+pub fn package_recovery(root: &Path) -> Result<Option<PathBuf>> {
+    let mut first = None;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".rproj-update-")
+            && entry.file_type()?.is_dir()
+        {
+            let path = entry.path();
+            if first.as_ref().is_none_or(|current| &path < current) {
+                first = Some(path);
+            }
+        }
+    }
+    Ok(first)
+}
+
 fn inspect_project(path: &Path) -> Result<(ProjectSnapshot, Option<String>, Option<ProjectGraph>)> {
     let root = path
         .canonicalize()
@@ -225,9 +246,17 @@ fn inspect_project(path: &Path) -> Result<(ProjectSnapshot, Option<String>, Opti
         "{} is not a project directory",
         root.display()
     );
-    fs::read_dir(&root)
-        .with_context(|| format!("cannot read project directory {}", root.display()))?;
     let mut diagnostics = Vec::new();
+    if let Some(path) = package_recovery(&root)
+        .with_context(|| format!("cannot read project directory {}", root.display()))?
+    {
+        diagnostics.push(Diagnostic {
+            severity: DiagnosticSeverity::Warning,
+            code: "package_recovery".into(),
+            path,
+            message: "A package change is active or was interrupted. Wait for it to finish. If this folder remains, preserve it and check originals.json, previous-files and previous package directories before retrying.".into(),
+        });
+    }
     let (mut rproj_file, rproj) = read_toml(&root, "rproj.toml", &mut diagnostics);
     let (mut rojo_file, rojo) = read_json(&root, "default.project.json", &mut diagnostics);
     let (mut wally_file, wally) = read_toml(&root, "wally.toml", &mut diagnostics);

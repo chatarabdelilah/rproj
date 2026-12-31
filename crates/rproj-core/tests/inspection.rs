@@ -23,6 +23,33 @@ fn project() -> TempDir {
 }
 
 #[test]
+fn reopening_reports_package_recovery_without_changing_originals() {
+    let dir = project();
+    write(dir.path(), ".rproj-update-file", "unrelated");
+    let recovery = dir.path().join(".rproj-update-example");
+    write(&recovery, "previous-files/wally.toml", "# original");
+    for _ in 0..2 {
+        let snapshot = inspect(dir.path()).unwrap();
+        let note = snapshot
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "package_recovery")
+            .unwrap();
+        assert_eq!(note.path, recovery.canonicalize().unwrap());
+        assert_eq!(
+            fs::read_to_string(recovery.join("previous-files/wally.toml")).unwrap(),
+            "# original"
+        );
+    }
+    fs::rename(recovery, dir.path().join("saved-recovery")).unwrap();
+    assert!(
+        rproj_core::inspection::package_recovery(dir.path())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn workspace_matches_the_snapshot_and_finds_unpinned_executable_aliases() {
     let dir = project();
     write(

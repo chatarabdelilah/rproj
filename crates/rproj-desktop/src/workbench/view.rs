@@ -764,6 +764,26 @@ impl Workbench {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_after_package_change && !self.inspecting {
+            self.focus_after_package_change = false;
+            if self.section == Section::Dependencies
+                && !self.library.visible
+                && let Some(snapshot) = &self.snapshot
+            {
+                if let Some(ix) = snapshot.packages.iter().position(|p| {
+                    self.selected_package.as_ref() == Some(&workspace::package_key(p))
+                }) {
+                    self.package_list.reset(snapshot.packages.len());
+                    self.package_list.scroll_to(ListOffset {
+                        item_ix: ix,
+                        offset_in_item: px(0.),
+                    });
+                } else {
+                    self.selected_package = None;
+                }
+                self.package_focus.focus(window, cx);
+            }
+        }
         if self.upgrade_list_width != window.viewport_size().width {
             self.upgrade_list_width = window.viewport_size().width;
             self.reset_package_list(self.package_list.item_count());

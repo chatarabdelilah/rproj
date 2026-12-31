@@ -517,6 +517,8 @@ pub struct Workbench {
     read_notice: Option<(Option<u64>, String)>,
     library: library::Library,
     package_editor: Option<packages::Editor>,
+    package_action: Option<packages::Management>,
+    package_release_request: Option<Task<()>>,
     browser: projects::Browser,
     template: project_template::Session,
     template_inputs: project_template::Inputs,
@@ -552,6 +554,8 @@ pub struct Workbench {
     project: Option<PathBuf>,
     snapshot: Option<ProjectSnapshot>,
     selected_package: Option<String>,
+    package_focus: FocusHandle,
+    focus_after_package_change: bool,
     package_list: ListState,
     workspace: workspace::State,
     generation: u64,
@@ -679,6 +683,8 @@ impl Workbench {
             read_notice: None,
             library: library::Library::new(window, cx),
             package_editor: None,
+            package_action: None,
+            package_release_request: None,
             settings: settings::SettingsSession::default(),
             project_tool: project_tool::Session::default(),
             project_tool_focus: cx.focus_handle(),
@@ -718,6 +724,8 @@ impl Workbench {
             project: None,
             snapshot: None,
             selected_package: None,
+            package_focus: cx.focus_handle().tab_stop(true),
+            focus_after_package_change: false,
             package_list: ListState::new(0, ListAlignment::Top, px(64.)),
             workspace: workspace::State::default(),
             generation: 0,
@@ -800,6 +808,8 @@ impl Workbench {
     // Changing the selected folder leaves independent Catalog and Copy Source
     // sessions on screen. Explicit sidebar navigation leaves those sessions.
     fn switch_workspace(&mut self, section: Section) {
+        self.package_action = None;
+        self.focus_after_package_change = false;
         self.picker_error = None;
         self.section = section;
         self.test_args.visible = false;
@@ -860,6 +870,18 @@ impl Workbench {
         let Some(path) = self.project.clone() else {
             return;
         };
+        // The worker replaces the package tree and manifests in stages.
+        // Keep the reviewed rows until completion triggers a fresh inspection.
+        if matches!(self.running, Some((Operation::ApplyReviewedUpdate, _)))
+            && self
+                .updates
+                .apply
+                .active
+                .as_ref()
+                .is_some_and(|(_, s)| s.project == path)
+        {
+            return;
+        }
         self.inspecting = true;
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
@@ -872,7 +894,7 @@ impl Workbench {
                         let files = serve::projects(&snapshot.root);
                         let _ = sender.send(Event::ServeFiles(generation, files));
                     }
-                    if updates {
+                    if updates || snapshot.files.wally.state == rproj_core::FileState::Ready {
                         let entries = rproj_core::updates::local_entries(&snapshot, registry);
                         let _ = sender.send(Event::UpdatesInventory(
                             generation,

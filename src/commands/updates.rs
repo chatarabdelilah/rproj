@@ -17,15 +17,6 @@ const MAX_PAGES: usize = 5;
 mod tests;
 
 #[derive(Deserialize)]
-struct WallyRecord {
-    package: WallyPackage,
-}
-#[derive(Deserialize)]
-struct WallyPackage {
-    name: String,
-    version: String,
-}
-#[derive(Deserialize)]
 struct Release {
     draft: bool,
     prerelease: bool,
@@ -36,22 +27,9 @@ fn releases(source: &Source, mut get: impl FnMut(&str) -> Result<String>) -> Res
     let mut versions = Vec::new();
     match source {
         Source::Wally(name) => {
-            let body = get(&format!(
-                "https://raw.githubusercontent.com/UpliftGames/wally-index/main/{name}"
-            ))?;
-            for line in body.lines().filter(|line| !line.trim().is_empty()) {
-                let record: WallyRecord =
-                    serde_json::from_str(line).context("Malformed Wally index record")?;
-                ensure!(
-                    &record.package.name == name,
-                    "Unexpected Wally package identity"
-                );
-                versions.push(
-                    Version::parse(&record.package.version)
-                        .context("Invalid Wally release version")?,
-                );
-            }
-            Ok(versions)
+            use rproj_core::catalog::registry;
+            let body = get(&registry::release_url(name)?)?;
+            registry::parse_releases(name, &body)
         }
         Source::GitHub(repo) => {
             for page in 1..=MAX_PAGES {

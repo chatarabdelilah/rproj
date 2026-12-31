@@ -111,6 +111,66 @@ fn parse(body: &str) -> Result<Vec<Package>> {
     Ok(packages)
 }
 
+/// The public index includes historical releases that may be absent from search.
+pub fn release_url(name: &str) -> Result<String> {
+    ensure!(
+        name.len() <= 256 && crate::updates::pair(name),
+        "Invalid Wally package identity."
+    );
+    Ok(format!(
+        "https://raw.githubusercontent.com/UpliftGames/wally-index/main/{name}"
+    ))
+}
+
+pub fn parse_releases(name: &str, body: &str) -> Result<Vec<Version>> {
+    #[derive(Deserialize)]
+    struct Release {
+        package: Identity,
+    }
+    #[derive(Deserialize)]
+    struct Identity {
+        name: String,
+        version: String,
+    }
+    let mut versions = Vec::new();
+    for line in body.lines().filter(|line| !line.trim().is_empty()) {
+        let record: Release = serde_json::from_str(line).context("Malformed Wally index record")?;
+        ensure!(
+            record.package.name == name,
+            "Unexpected Wally package identity"
+        );
+        versions.push(
+            Version::parse(&record.package.version).context("Invalid Wally release version")?,
+        );
+    }
+    Ok(versions)
+}
+
+pub fn stable_releases(name: &str) -> Result<Vec<Version>> {
+    let mut response = crate::release_http::get(&release_url(name)?, Duration::from_secs(8), 0)
+        .context("Could not reach the public Wally index.")?;
+    ensure!(
+        response.status().is_success(),
+        "Wally index returned {}. Try again later.",
+        response.status()
+    );
+    let body = response
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_string()
+        .context("Incomplete or oversized Wally release list.")?;
+    let mut versions = parse_releases(name, &body)?;
+    versions.retain(|v| v.pre.is_empty());
+    versions.sort_unstable_by(|a, b| b.cmp(a));
+    versions.dedup();
+    ensure!(
+        !versions.is_empty(),
+        "No stable releases found for this package."
+    );
+    Ok(versions)
+}
+
 pub fn search(query: &str) -> Result<Vec<Package>> {
     let mut response = crate::release_http::get(&search_url(query)?, Duration::from_secs(8), 0)
         .context("Could not reach Wally. Check your connection and try again.")?;
@@ -135,6 +195,17 @@ pub fn search(query: &str) -> Result<Vec<Package>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn historical_releases_must_belong_to_the_selected_package() {
+        let record = r#"{"package":{"name":"sample/charm","version":"1.0.0"}}"#;
+        assert!(release_url("../index").is_err());
+        assert!(parse_releases("other/charm", record).is_err());
+        assert_eq!(
+            parse_releases("sample/charm", record).unwrap(),
+            [Version::new(1, 0, 0)]
+        );
+    }
 
     #[test]
     fn search_sends_only_one_encoded_query() {

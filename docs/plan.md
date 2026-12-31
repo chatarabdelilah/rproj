@@ -55,8 +55,9 @@ one observed package or tool update at a time.
 
 The [Package Manager design](package-manager.md) covers public Wally discovery
 and reviewed changes in existing rproj Wally projects on Windows. Source builds
-support [on-demand registry search and reviewed installation](../README.md#catalog).
-Changing versions, removing aliases and restoring files are next.
+support [on-demand search, installation and dependency management](../README.md#catalog).
+Review exact pins, downgrades, updates, removal and locked file restoration
+in Desktop. Windows acceptance and the final handoff are next.
 
 ## Scope Removed
 

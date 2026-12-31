@@ -8,14 +8,19 @@ const CI: &str = ".github/workflows/ci.yml";
 const ROJO: &str = "default.project.json";
 
 /// Preserve user comments, unknown keys and formatting outside the array.
-fn record(input: &str, name: &str) -> Result<(String, ProjectGraph)> {
-    let mut project: ProjectGraph = toml::from_str(input)?;
+fn project_record(input: &str) -> Result<ProjectGraph> {
+    let project: ProjectGraph = toml::from_str(input)?;
     ensure!(
         project.package_workflow == PackageWorkflow::Wally
             && !project.dropped.iter().any(|key| key == "wally.toml"),
         "Choose an rproj project with a managed Wally manifest."
     );
     CompositionDraft::new(project.clone()).validate()?;
+    Ok(project)
+}
+
+fn record(input: &str, name: &str) -> Result<(String, ProjectGraph)> {
+    let mut project = project_record(input)?;
     let Some(spec) = wally_packages::PACKAGES.iter().find(|p| {
         p.source
             .split_once('@')
@@ -200,6 +205,42 @@ pub(super) fn input_state(project: &Path, key: &str) -> Result<FileState> {
     file_state(&project.join(key), false)
 }
 
+fn validate_restore(input: &str, manifest: &toml::Value, separate_tests: bool) -> Result<()> {
+    for realm in ["dependencies", "dev-dependencies", "server-dependencies"] {
+        if realm == "dev-dependencies" && separate_tests {
+            // A production tree may omit the test packages entirely. A
+            // nonstandard mount still needs manual review.
+            let mut paths = BTreeSet::new();
+            mounts(&project_document(input)?, &mut paths)?;
+            if !paths
+                .iter()
+                .filter_map(|path| path.components().next())
+                .any(|part| {
+                    part.as_os_str()
+                        .to_string_lossy()
+                        .trim_end_matches([' ', '.'])
+                        .eq_ignore_ascii_case("DevPackages")
+                })
+            {
+                continue;
+            }
+        }
+        if let Some(table) = manifest.get(realm) {
+            for alias in table
+                .as_table()
+                .context("Expected dependency table")?
+                .keys()
+            {
+                ensure!(
+                    mount(input, realm, alias)? == input,
+                    "Missing Rojo mount for {realm}. Resolve it before restoring files."
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn matching_newlines(current: &str, rendered: String) -> String {
     if current.contains("\r\n") {
         rendered.replace("\r\n", "\n").replace('\n', "\r\n")
@@ -253,9 +294,20 @@ pub(super) fn plan(
         Ok(Some(value))
     };
     let original = read("rproj.toml")?.context("Missing rproj.toml")?;
-    let (updated, project) = record(&original, name)?;
+    let manifest = toml::from_str(updated_manifest)?;
+    let saved = project_record(&original)?;
+    manage::check_required(s, &saved)?;
+    let (updated, project) = match s.intent {
+        Intent::Install => record(&original, name)?,
+        Intent::Remove => manage::forget(&original, name, &manifest, saved)?,
+        _ => (original.clone(), saved),
+    };
     if updated != original {
-        review.changes.push(format!("Record {name} in rproj.toml."));
+        review.changes.push(if s.intent == Intent::Remove {
+            format!("Remove the saved {name} selection from rproj.toml.")
+        } else {
+            format!("Record {name} in rproj.toml.")
+        });
         edits.insert("rproj.toml".into(), updated);
     }
     for key in [ROJO, "jest.project.json"] {
@@ -265,8 +317,22 @@ pub(super) fn plan(
         let Some(current) = read(key)? else {
             anyhow::bail!("Missing active Rojo project {key}.");
         };
+        if s.intent == Intent::Remove {
+            continue;
+        }
+        if matches!(s.intent, Intent::Restore | Intent::Pin) {
+            let separate_tests =
+                key == ROJO && project.test_runner() == Some(crate::graph::TestRunner::JestRoblox);
+            validate_restore(&current, &manifest, separate_tests)
+                .with_context(|| format!("Check package mounts in {key}"))?;
+            continue;
+        }
         let next = mount(&current, realm, s.local.alias())?;
         if next != current {
+            ensure!(
+                s.intent == Intent::Install,
+                "Resolve the missing Rojo mount in {key} first."
+            );
             ensure!(
                 !project.dropped.iter().any(|v| v == key),
                 "{key} is excluded from automatic changes."
@@ -277,7 +343,7 @@ pub(super) fn plan(
             edits.insert(key.into(), matching_newlines(&current, next));
         }
     }
-    if realm != "dependencies"
+    if matches!(s.intent, Intent::Install | Intent::Remove)
         && !project.dropped.iter().any(|key| key == CI)
         && let Some(current) = read(CI)?
     {
@@ -285,9 +351,11 @@ pub(super) fn plan(
             crate::catalog::quality_checks::project_ci(&project, manifest)
                 .map(|workflow| matching_newlines(&current, workflow))
         };
-        let updated = toml::from_str(updated_manifest)?;
-        let next = render(&updated)?;
-        if current == render(config)? && current != next {
+        let next = render(&manifest)?;
+        let previous = crate::catalog::quality_checks::previous_project_ci(&project, config)?;
+        if current != next
+            && (current == render(config)? || current == matching_newlines(&current, previous))
+        {
             review.changes.push(format!(
                 "Update the package directories for type generation in {CI}."
             ));
@@ -321,6 +389,31 @@ mod tests {
         assert_eq!(record(input, "sample/unknown").unwrap().0, input);
         assert!(record("package_workflow='none'", "evaera/promise").is_err());
         assert!(record(input, "roblox/jest").is_err());
+    }
+
+    #[test]
+    fn restore_checks_server_placement_even_from_a_shared_row() {
+        let manifest = toml::from_str("[dependencies]\nShared = 'test/shared@1'\n[server-dependencies]\nPrivate = 'test/private@1'").unwrap();
+        let unsafe_layout = r#"{"tree":{"$className":"DataModel","ReplicatedStorage":{"packages":{"$path":"Packages"},"other":{"$path":"ServerPackages"}}}}"#;
+        assert!(validate_restore(unsafe_layout, &manifest, true).is_err());
+        let safe = mount(
+            &unsafe_layout.replace(r#","other":{"$path":"ServerPackages"}"#, ""),
+            "server-dependencies",
+            "Private",
+        )
+        .unwrap();
+        validate_restore(&safe, &manifest, false).unwrap();
+        let dev = toml::from_str("[dev-dependencies]\nTests='example/tests@1'").unwrap();
+        validate_restore(&safe, &dev, true).unwrap();
+        assert!(validate_restore(&safe, &dev, false).is_err());
+        assert!(
+            validate_restore(
+                &unsafe_layout.replace("ServerPackages", "DevPackages"),
+                &dev,
+                true
+            )
+            .is_err()
+        );
     }
 
     #[test]

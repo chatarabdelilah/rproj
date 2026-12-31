@@ -249,6 +249,39 @@ pub(crate) fn project_ci(
     project: &crate::graph::ProjectGraph,
     manifest: &toml::Value,
 ) -> anyhow::Result<String> {
+    let workflow = previous_project_ci(project, manifest)?;
+    // Removing the final alias leaves the user's Rojo mount in place.
+    // Wally drops empty directories, so restore those before sourcemapping.
+    let mut mounts = String::from("mkdir -p Packages");
+    for (realm, dir) in [
+        ("server-dependencies", " ServerPackages"),
+        ("dev-dependencies", " DevPackages"),
+    ] {
+        if manifest
+            .get(realm)
+            .and_then(toml::Value::as_table)
+            .is_some_and(toml::Table::is_empty)
+        {
+            mounts.push_str(dir);
+        }
+    }
+    let workflow = workflow.replacen("mkdir -p Packages", &mounts, 1);
+    // With no modules Rojo can produce a null sourcemap. Retype only
+    // when Wally generated an index, including after a manual install.
+    let command = "          wally-package-types --sourcemap sourcemap.json Packages\n";
+    Ok(workflow.replacen(
+        command,
+        "          if [ -d Packages/_Index ]; then\n            wally-package-types --sourcemap sourcemap.json Packages\n          fi\n",
+        1,
+    ))
+}
+
+/// Exact baseline for recognizing unmodified workflows generated before
+/// removal began preserving empty Rojo mounts.
+pub(crate) fn previous_project_ci(
+    project: &crate::graph::ProjectGraph,
+    manifest: &toml::Value,
+) -> anyhow::Result<String> {
     let active = |section: &str| -> anyhow::Result<bool> {
         let Some(value) = manifest.get(section) else {
             return Ok(false);
@@ -265,10 +298,12 @@ pub(crate) fn project_ci(
         Ok(!table.is_empty())
     };
     active("dependencies")?;
+    let server = active("server-dependencies")?;
+    let dev = active("dev-dependencies")?;
     Ok(render_ci(
         project.package_workflow,
-        active("server-dependencies")?,
-        active("dev-dependencies")?,
+        server,
+        dev,
         project.test_runner(),
         project.jest_backend(),
     ))
@@ -353,6 +388,20 @@ mod tests {
         let project = toml::from_str("mode='expert'\npackage_workflow='wally'").unwrap();
         let render = |text: &str| project_ci(&project, &toml::from_str(text).unwrap());
         assert!(render("").is_ok());
+        let empty = render("[server-dependencies]\n[dev-dependencies]").unwrap();
+        let old = super::previous_project_ci(
+            &project,
+            &toml::from_str("[server-dependencies]\n[dev-dependencies]").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            old,
+            super::previous_project_ci(&project, &toml::from_str("").unwrap()).unwrap()
+        );
+        assert!(!old.contains("if [ -d Packages/_Index ]"));
+        assert!(empty.contains("if [ -d Packages/_Index ]"));
+        assert!(empty.contains("mkdir -p Packages ServerPackages DevPackages"));
+        assert!(!empty.contains("sourcemap.json Packages ServerPackages"));
         assert!(
             render("[server-dependencies]\nSave='sample/store@1.0.0'")
                 .unwrap()

@@ -322,9 +322,12 @@ pub const DEV_PACKAGES_DIR: &str = "DevPackages";
 pub fn wally_package_types(project_dir: &Path) -> Result<()> {
     let mut args = vec!["-s", "sourcemap.json"];
     for dir in [PACKAGES_DIR, SERVER_PACKAGES_DIR, DEV_PACKAGES_DIR] {
-        if project_dir.join(dir).is_dir() {
+        if project_dir.join(dir).join("_Index").is_dir() {
             args.push(dir);
         }
+    }
+    if args.len() == 2 {
+        return Ok(());
     }
     run_in("wally-package-types", &args, Some(project_dir))
 }
@@ -375,7 +378,7 @@ pub fn sync_for_test(project_dir: &Path, project_file: &str, selected: &[String]
 
 fn refresh(project_dir: &Path, project_file: &str) -> Result<()> {
     refresh_sourcemap(project_dir, project_file)?;
-    // Safe with no packages: an empty directory is a successful no-op.
+    // With no Wally index, skip retyping even if Rojo wrote a null sourcemap.
     wally_package_types(project_dir)
 }
 
@@ -500,10 +503,14 @@ pub(crate) fn ensure_sync_mounts(project_dir: &Path, project_file: &str) -> Resu
     let source = project_dir.join(project_file);
     let mounts_dev = if source.is_file() {
         let document: serde_json::Value = serde_json::from_str(&fs::read_to_string(source)?)?;
-        document
-            .pointer("/tree/ReplicatedStorage/devPackages/$path")
-            .and_then(serde_json::Value::as_str)
-            == Some(DEV_PACKAGES_DIR)
+        let mount = |path| {
+            let value = document.pointer(path)?;
+            value.as_str().or_else(|| value.get("optional")?.as_str())
+        };
+        if mount("/tree/ServerScriptService/serverPackages/$path") == Some(SERVER_PACKAGES_DIR) {
+            fs::create_dir_all(project_dir.join(SERVER_PACKAGES_DIR))?;
+        }
+        mount("/tree/ReplicatedStorage/devPackages/$path") == Some(DEV_PACKAGES_DIR)
     } else {
         false
     };
@@ -666,6 +673,23 @@ mod tests {
         ensure_sync_mounts(project.path(), crate::steps::jest::PROJECT_FILE).unwrap();
         assert!(project.path().join(PACKAGES_DIR).is_dir());
         assert!(project.path().join(DEV_PACKAGES_DIR).is_dir());
+    }
+
+    #[test]
+    fn sync_preserves_empty_optional_mounts_after_removal() {
+        let project = tempfile::tempdir().unwrap();
+        fs::write(
+            project.path().join("default.project.json"),
+            r#"{"tree":{
+            "ServerScriptService":{"serverPackages":{"$path":{"optional":"ServerPackages"}}},
+            "ReplicatedStorage":{"devPackages":{"$path":{"optional":"DevPackages"}}}
+        }}"#,
+        )
+        .unwrap();
+        ensure_sync_mounts(project.path(), "default.project.json").unwrap();
+        assert!(project.path().join(SERVER_PACKAGES_DIR).is_dir());
+        assert!(project.path().join(DEV_PACKAGES_DIR).is_dir());
+        wally_package_types(project.path()).unwrap();
     }
 
     #[test]
