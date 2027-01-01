@@ -18,6 +18,11 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Inspect local Roblox Studio plugins and the catalog without changing files
+    Plugins {
+        #[command(subcommand)]
+        action: PluginCommand,
+    },
     /// Check public releases for this project's Wally dependencies and Rokit pins
     Updates {
         /// Project directory. Defaults to the current directory.
@@ -151,6 +156,16 @@ pub enum Command {
         /// Package/tool key to look up. Omit to list everything.
         key: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub enum PluginCommand {
+    /// List local files and catalog entries offline
+    List,
+    /// Show local evidence for a catalog or file ID from the list
+    Inspect { id: String },
+    /// Compare local files with public GitHub release checksums
+    Check,
 }
 
 #[derive(clap::Args)]

@@ -10,6 +10,7 @@ mod notice;
 mod operation;
 mod overview;
 mod packages;
+mod plugins;
 mod preferences;
 mod project_template;
 mod project_tool;
@@ -171,6 +172,7 @@ pub fn worker_path() -> anyhow::Result<PathBuf> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Section {
     Home,
+    Plugins,
     Updates,
     Overview,
     Dependencies,
@@ -182,6 +184,7 @@ impl Section {
         use gpui_kit::assets::IconName;
         match self {
             Self::Home => IconName::House,
+            Self::Plugins => IconName::Package,
             Self::Updates => IconName::Package,
             Self::Overview => IconName::LayoutDashboard,
             Self::Dependencies => IconName::Package,
@@ -192,6 +195,7 @@ impl Section {
     fn title(self) -> &'static str {
         match self {
             Self::Home => "Home",
+            Self::Plugins => "Plugins",
             Self::Updates => "Updates",
             Self::Overview => "Overview",
             Self::Dependencies => "Dependencies",
@@ -208,6 +212,7 @@ struct Inspection {
 }
 
 enum Event {
+    Plugins(u64, Result<rproj_core::plugins::Inventory, String>),
     #[cfg(windows)]
     DesktopUpdate(self_update::Message),
     ReviewedUpdateSupport(u64, Result<(), String>),
@@ -516,6 +521,7 @@ pub struct Workbench {
     updates: updates::Session,
     read_notice: Option<(Option<u64>, String)>,
     library: library::Library,
+    plugins: plugins::Session,
     package_editor: Option<packages::Editor>,
     package_action: Option<packages::Management>,
     package_release_request: Option<Task<()>>,
@@ -682,6 +688,7 @@ impl Workbench {
             updates: updates::Session::default(),
             read_notice: None,
             library: library::Library::new(window, cx),
+            plugins: plugins::Session::new(cx),
             package_editor: None,
             package_action: None,
             package_release_request: None,
@@ -1004,6 +1011,7 @@ impl Workbench {
                 break;
             };
             match event {
+                Event::Plugins(request, result) => self.plugins.accept(request, result),
                 Event::TestSupport(generation, result) => {
                     self.accept_test_support(generation, result, cx);
                 }
@@ -1127,6 +1135,9 @@ impl Workbench {
                             self.client = Some(client);
                             self.probe_updates();
                             self.client_error = None;
+                            if self.section == Section::Plugins {
+                                self.load_plugins(false, cx);
+                            }
                             if self.browser.visible {
                                 self.refresh_projects(cx);
                             }

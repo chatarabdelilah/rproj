@@ -7,6 +7,7 @@ pub mod info;
 pub mod inspect;
 pub mod machine_setup;
 pub mod new;
+pub mod plugins;
 pub mod project_composition;
 pub mod project_template;
 pub mod provision;

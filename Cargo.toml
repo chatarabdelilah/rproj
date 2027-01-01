@@ -49,6 +49,7 @@ ctrlc = "3.5.2"
 unicode-width = "0.2.2"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = { version = "0.11", default-features = false }
 tempfile = "3.27.0"
 toml = "1.1.3"
 ureq = "3.3.0"

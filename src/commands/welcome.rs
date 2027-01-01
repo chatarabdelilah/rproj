@@ -22,6 +22,11 @@ const COMMANDS: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "🔌",
+        "rproj plugins list",
+        &["Inspect local Studio plugins and the catalog. Use plugins check for releases."],
+    ),
+    (
         // Every icon here is a plain double-width emoji with no variation
         // selector. A selector-carrying one (⚙️, 🛠️) is two `char`s wide but
         // one or two *columns* depending on the console, so no padding

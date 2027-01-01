@@ -17,6 +17,10 @@ separates native runs from controlled save and recovery tests. The
 the Rojo API and a saved edit confirmed in a disposable Studio place through
 the Rojo plugin. Windows sign-out and reboot remain unverified.
 
+Windows source builds also include the unreleased [Studio plugin inventory](../README.md#studio-plugins).
+Desktop and CLI share offline inspection and an explicit release check. The
+inventory is read-only and leaves plugin files and setup selections untouched.
+
 The owner confirmed the [Desktop upgrade](windows-install-acceptance.md#desktop-upgrade-from-0290-to-0291)
 from `0.29.0` to `0.29.1`. That run used the older updater. Interactive failure recovery
 on a published installation remains open. When a newer version is available, verify

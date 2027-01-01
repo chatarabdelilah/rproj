@@ -98,6 +98,32 @@ Installations run sequentially. **Stop** in the desktop app or Ctrl+C in the CLI
 
 Selecting catalog CLI tools runs Rokit first. Confirmed setup may replace a selected tool's global pin with its catalog pin. Project pins stay intact.
 
+## Studio Plugins
+
+In Windows source builds, open **Plugins** beside **Machine Setup** without a
+project. The offline inventory lists seven catalog entries and local files in
+`%LOCALAPPDATA%\Roblox\Plugins\` (`.rbxm`, `.rbxmx`, `.lua` and `.luau`). Use the
+arrow keys to select a row, **Enter** for details and **Escape** to return.
+**Refresh local** discards the previous check and scans again.
+
+```powershell
+rproj plugins list
+rproj plugins inspect rojo-plugin
+rproj plugins inspect "file:My Plugin.rbxm"
+rproj plugins check
+```
+
+Use the ID from `list` to inspect a file offline. **Check for updates** and
+`rproj plugins check` request public GitHub metadata for the latest release and
+up to ten recent releases per supported catalog source. Checks compare published
+SHA-256 digests locally. They never upload plugin contents or download assets.
+Only a unique match to a stable release can establish a file version. A filename,
+Creator Store instructions or an unavailable checksum leaves the version unknown.
+Even verified files remain unmanaged. Only Studio can confirm that a plugin loaded.
+The inventory leaves files and Machine Setup selections untouched.
+Remote or linked Windows folders are skipped. If the inventory exceeds the Desktop
+response limit, Desktop shows a warning and `rproj plugins list` shows the full scan.
+
 ## Saved Setups
 
 Open **Saved Setups** in the desktop app to inspect, edit, rename, duplicate, or reuse a named setup. **Use in New Project** loads the saved composition into a draft. Save a new named setup from **New Project → Review** during project creation, or use `rproj new <name> --save-setup <setup>`. The CLI also accepts `--like <setup>`.

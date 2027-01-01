@@ -118,48 +118,53 @@ fn collect_inventory(inventory: Inventory) -> Result<Report> {
 }
 
 pub(crate) fn release_lookup() -> impl FnMut(&Source) -> Result<Vec<Version>> {
-    let deadline = Instant::now() + Duration::from_secs(18);
-    let mut requests = 0;
-    let mut limited_hosts = std::collections::BTreeSet::new();
+    let mut get = metadata_reader();
     move |source| {
         let host = match source {
             Source::GitHub(_) => "GitHub",
             Source::Wally(_) => "Wally index",
         };
+        releases(source, |url| get(host, url))
+    }
+}
+
+pub(super) fn metadata_reader() -> impl FnMut(&'static str, &str) -> Result<String> {
+    let deadline = Instant::now() + Duration::from_secs(18);
+    let mut requests = 0;
+    let mut limited_hosts = std::collections::BTreeSet::new();
+    move |host, url| {
         ensure!(!limited_hosts.contains(host), "{host} rate limit reached");
-        releases(source, |url| {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            ensure!(
-                !remaining.is_zero() && requests < 100,
-                "Discovery budget exhausted; check incomplete"
-            );
-            requests += 1;
-            let mut response =
-                rproj_core::release_http::get(url, remaining.min(Duration::from_secs(5)), 0)
-                    .context("Release metadata unavailable")?;
-            if response.status().as_u16() == 429
-                || (response.status().as_u16() == 403
-                    && (response
-                        .headers()
-                        .get("x-ratelimit-remaining")
-                        .is_some_and(|v| v == "0")
-                        || response.headers().contains_key("retry-after")))
-            {
-                limited_hosts.insert(host);
-                bail!("{host} rate limit reached");
-            }
-            ensure!(
-                response.status().is_success(),
-                "Release service returned {}",
-                response.status()
-            );
-            response
-                .body_mut()
-                .with_config()
-                .limit(2 * 1024 * 1024)
-                .read_to_string()
-                .context("Incomplete or oversized release metadata")
-        })
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        ensure!(
+            !remaining.is_zero() && requests < 100,
+            "Discovery budget exhausted; check incomplete"
+        );
+        requests += 1;
+        let mut response =
+            rproj_core::release_http::get(url, remaining.min(Duration::from_secs(5)), 0)
+                .context("Release metadata unavailable")?;
+        if response.status().as_u16() == 429
+            || (response.status().as_u16() == 403
+                && (response
+                    .headers()
+                    .get("x-ratelimit-remaining")
+                    .is_some_and(|v| v == "0")
+                    || response.headers().contains_key("retry-after")))
+        {
+            limited_hosts.insert(host);
+            bail!("{host} rate limit reached");
+        }
+        ensure!(
+            response.status().is_success(),
+            "Release service returned {}",
+            response.status()
+        );
+        response
+            .body_mut()
+            .with_config()
+            .limit(2 * 1024 * 1024)
+            .read_to_string()
+            .context("Incomplete or oversized release metadata")
     }
 }
 

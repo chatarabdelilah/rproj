@@ -64,7 +64,7 @@ fn main() -> ExitCode {
     // Inspection is read-only, including avoiding a new global diagnostic log.
     if matches!(
         cli.command,
-        Some(Command::Inspect { .. } | Command::Updates { .. })
+        Some(Command::Inspect { .. } | Command::Updates { .. } | Command::Plugins { .. })
     ) {
         return ExitCode::from(internal_result_exit_code(dispatch(cli)));
     }
@@ -91,7 +91,12 @@ fn is_inspection_invocation() -> bool {
     Cli::command()
         .ignore_errors(true)
         .try_get_matches()
-        .is_ok_and(|matches| matches!(matches.subcommand_name(), Some("inspect" | "updates")))
+        .is_ok_and(|matches| {
+            matches!(
+                matches.subcommand_name(),
+                Some("inspect" | "updates" | "plugins")
+            )
+        })
 }
 
 fn internal_result_exit_code(result: anyhow::Result<()>) -> u8 {
@@ -138,6 +143,7 @@ fn log_command(cli: &Cli) {
         Some(Command::Info { key }) => format!("info key={key:?}"),
         Some(Command::Inspect { .. }) => "inspect".into(),
         Some(Command::Updates { .. }) => "updates".into(),
+        Some(Command::Plugins { .. }) => "plugins".into(),
         Some(Command::App { .. }) => "app".into(),
     };
     diagnostics::event("command", message);
@@ -182,6 +188,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Some(Command::Info { key }) => commands::info::run(key.as_deref()),
         Some(Command::Inspect { path, json }) => commands::inspect::run(path.as_deref(), json),
         Some(Command::Updates { path, json }) => commands::updates::run(path.as_deref(), json),
+        Some(Command::Plugins { action }) => commands::plugins::run(action),
         Some(Command::App { path }) => commands::app::run(path.as_deref()),
     }
 }

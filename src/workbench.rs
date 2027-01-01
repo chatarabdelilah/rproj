@@ -38,6 +38,7 @@ fn dispatch(operation: Operation) -> Result<()> {
             Ok(())
         }
         Operation::UpdatesV1 => crate::commands::updates::worker(),
+        Operation::Plugins { check } => crate::commands::plugins::worker(check),
         Operation::TestSupport => {
             println!("{}", rproj_core::test_execution::protocol::TEST_PROTOCOL);
             Ok(())
@@ -161,6 +162,9 @@ enum Operation {
     ReviewedUpdateJob(std::path::PathBuf),
     UpdatesSupport,
     UpdatesV1,
+    Plugins {
+        check: bool,
+    },
     TestSupport,
     TestJob(std::path::PathBuf),
     ProjectsContext,
@@ -243,6 +247,8 @@ fn parse_operation(mut args: impl Iterator<Item = OsString>) -> Result<Operation
     match verb.to_str() {
         Some("updates-support") => Ok(Operation::UpdatesSupport),
         Some("updates-v1") => Ok(Operation::UpdatesV1),
+        Some("plugins-v1") => Ok(Operation::Plugins { check: false }),
+        Some("plugins-check-v1") => Ok(Operation::Plugins { check: true }),
         Some("test-support") => Ok(Operation::TestSupport),
         Some("creation-context") => Ok(Operation::CreationContext),
         Some("composition-context") => Ok(Operation::CompositionContext),
@@ -312,6 +318,8 @@ mod tests {
             ("test-support", Operation::TestSupport),
             ("projects-context", Operation::ProjectsContext),
             ("catalog", Operation::Catalog),
+            ("plugins-v1", Operation::Plugins { check: false }),
+            ("plugins-check-v1", Operation::Plugins { check: true }),
             ("status", Operation::Status),
             ("logs", Operation::Logs),
             ("start", Operation::Start),
