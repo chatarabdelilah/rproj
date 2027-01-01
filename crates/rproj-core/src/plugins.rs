@@ -188,7 +188,8 @@ pub struct Asset {
 
 pub struct Releases {
     pub latest: Release,
-    pub recent: Vec<Release>,
+    /// Keep a successful latest observation even when history is unavailable.
+    pub recent: Result<Vec<Release>, String>,
 }
 
 struct Candidate {
@@ -257,10 +258,8 @@ fn observe(
     let mut observations = BTreeMap::new();
     let mut changed = false;
     let mut multiple = false;
-    for release in std::iter::once(&releases.latest).chain(&releases.recent) {
-        if !valid_tag(&release.tag_name) {
-            continue;
-        }
+    let records = || std::iter::once(&releases.latest).chain(releases.recent.iter().flatten());
+    for release in records() {
         let assets: Vec<_> = plugin_assets(tool, release)
             .map(|a| (a.name.as_str(), valid_digest(a)))
             .collect();
@@ -272,8 +271,12 @@ fn observe(
     }
     // Keep every plausible source even when this provider cannot prove a
     // version. Otherwise another provider could win a checksum collision.
-    for release in std::iter::once(&releases.latest).chain(&releases.recent) {
-        if release.draft || release.prerelease || !valid_tag(&release.tag_name) {
+    let valid_latest = !releases.latest.draft
+        && !releases.latest.prerelease
+        && valid_tag(&releases.latest.tag_name);
+    let complete = valid_latest && !changed && releases.recent.is_ok();
+    for release in records() {
+        if release.draft || release.prerelease {
             continue;
         }
         let ambiguous = plugin_assets(tool, release).nth(1).is_some();
@@ -289,9 +292,9 @@ fn observe(
                 {
                     candidate.keys.push(tool.key);
                 }
-                if matched && ambiguous {
+                if matched && (!complete || ambiguous || !valid_tag(&release.tag_name)) {
                     candidate.conflict = true;
-                } else if matched && !changed && !candidate.tags.contains(&release.tag_name) {
+                } else if matched && !candidate.tags.contains(&release.tag_name) {
                     candidate.tags.push(release.tag_name.clone());
                 }
             }
@@ -299,9 +302,14 @@ fn observe(
     }
     if changed {
         entry.note = Some("Release metadata changed during the check. Check again.".into());
+    } else if !valid_latest {
+        entry.note = Some("Invalid latest release metadata.".into());
     } else {
         entry.latest = Some(releases.latest.tag_name.clone());
-        if !plugin_assets(tool, &releases.latest).any(|asset| valid_digest(asset).is_some()) {
+        if let Err(message) = &releases.recent {
+            entry.note = Some(format!("Release history unavailable. {message}"));
+        } else if !plugin_assets(tool, &releases.latest).any(|asset| valid_digest(asset).is_some())
+        {
             entry.note = Some(
                 "No usable plugin checksum for the latest release. Check the release manually."
                     .into(),
@@ -361,14 +369,7 @@ pub fn inventory(
         };
         if checked && !manual {
             match lookup(tool.kind.provider()) {
-                Ok(releases)
-                    if !releases.latest.draft
-                        && !releases.latest.prerelease
-                        && valid_tag(&releases.latest.tag_name) =>
-                {
-                    observe(tool, &releases, &mut files, &mut entry);
-                }
-                Ok(_) => entry.note = Some("Invalid latest release metadata.".into()),
+                Ok(releases) => observe(tool, &releases, &mut files, &mut entry),
                 Err(message) => entry.note = Some(message),
             }
         }

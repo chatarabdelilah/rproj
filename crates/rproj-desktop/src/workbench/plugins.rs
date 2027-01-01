@@ -12,6 +12,7 @@ pub(super) struct Session {
     error: Option<String>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
+    details_scroll: ScrollHandle,
 }
 
 impl Session {
@@ -25,6 +26,7 @@ impl Session {
             error: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
+            details_scroll: ScrollHandle::default(),
         }
     }
 
@@ -36,6 +38,7 @@ impl Session {
 
     fn select(&mut self, index: usize) {
         self.selected = index;
+        self.details_scroll.set_offset(Point::default());
         self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
     }
 
@@ -125,6 +128,20 @@ impl Workbench {
                 state.focus.focus(window, cx);
             }
             _ if !state.focus.is_focused(window) => return,
+            "up" | "down" | "pageup" | "pagedown" | "home" | "end" if state.reading => {
+                let scroll = &state.details_scroll;
+                let top = scroll.offset().y;
+                let page = scroll.bounds().size.height * 0.85;
+                let next = match event.keystroke.key.as_str() {
+                    "up" => top + px(36.),
+                    "down" => top - px(36.),
+                    "pageup" => top + page,
+                    "pagedown" => top - page,
+                    "home" => px(0.),
+                    _ => -scroll.max_offset().y,
+                };
+                scroll.set_offset(point(px(0.), next.clamp(-scroll.max_offset().y, px(0.))));
+            }
             "up" => state.select(state.selected.saturating_sub(1)),
             "down" => state.select((state.selected + 1).min(last)),
             "home" => state.select(0),
@@ -228,6 +245,7 @@ impl Workbench {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.plugins.details_scroll)
             .gap_3()
             .when(stacked, |v| {
                 v.child(
@@ -239,6 +257,14 @@ impl Workbench {
                             this.plugins.focus.focus(w, cx);
                             cx.notify();
                         })),
+                )
+            })
+            .when(self.plugins.reading, |v| {
+                v.child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("PgUp / PgDn to scroll · Esc to return to the list"),
                 )
             })
             .child(
@@ -270,7 +296,7 @@ impl Workbench {
             .id("plugins-page")
             .role(Role::Group)
             .aria_label(
-                "Studio plugins. Use arrows to select, Enter for details and Escape to return.",
+                "Studio plugins. Use arrows to select, Enter for details, Page Up or Page Down to scroll and Escape to return.",
             )
             .test_support()
             .track_focus(&state.focus)
@@ -396,7 +422,7 @@ mod tests {
             window.click("plugins", cx);
             view.update(cx, |this, cx| {
                 assert!(this.section == Section::Plugins);
-                let report = inventory(
+                let mut report = inventory(
                     Folder::Scanned,
                     vec![LocalFile {
                         name: "試験.lua".into(),
@@ -406,6 +432,7 @@ mod tests {
                     false,
                     |_| panic!("network"),
                 );
+                report.entries.last_mut().unwrap().description = "More evidence. ".repeat(120);
                 this.plugins.accept(this.plugins.request, Ok(report));
                 cx.notify();
             });
@@ -420,6 +447,12 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.find("plugin-back").visible());
+            window.press("pagedown", cx);
+            window.render_frame(cx);
+            assert!(view.read(cx).plugins.details_scroll.offset().y < px(0.));
+            window.press("home", cx);
+            window.render_frame(cx);
+            assert_eq!(view.read(cx).plugins.details_scroll.offset().y, px(0.));
             window.press("escape", cx);
             window.render_frame(cx);
             assert!(window.try_find("plugin-back").is_none());

@@ -103,7 +103,8 @@ Selecting catalog CLI tools runs Rokit first. Confirmed setup may replace a sele
 In Windows source builds, open **Plugins** beside **Machine Setup** without a
 project. The offline inventory lists seven catalog entries and local files in
 `%LOCALAPPDATA%\Roblox\Plugins\` (`.rbxm`, `.rbxmx`, `.lua` and `.luau`). Use the
-arrow keys to select a row, **Enter** for details and **Escape** to return.
+arrow keys to select a row, **Enter** for details, **Page Up** or **Page Down** to
+scroll and **Escape** to return.
 **Refresh local** discards the previous check and scans again.
 
 ```powershell

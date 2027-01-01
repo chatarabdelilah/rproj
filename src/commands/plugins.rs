@@ -11,9 +11,35 @@ use sha2::{Digest, Sha256};
 use crate::cli::PluginCommand;
 use crate::steps::studio_plugin::studio_plugins_dir;
 
+#[cfg(windows)]
+const REPARSE_POINT: u32 = 0x400;
+
 fn checksum(path: &Path) -> io::Result<String> {
-    let mut file = fs::File::open(path)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        const SHARE_READ: u32 = 1;
+        // Never follow a replacement link. Deny writes and replacement until
+        // the digest and final metadata have both been checked.
+        options
+            .share_mode(SHARE_READ)
+            .custom_flags(OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(path)?;
     let before = file.metadata()?;
+    if !before.is_file() {
+        return Err(io::Error::other("Expected a regular plugin file."));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if before.file_attributes() & REPARSE_POINT != 0 {
+            return Err(io::Error::other("Cannot verify a linked plugin file."));
+        }
+    }
     let mut hash = Sha256::new();
     let mut buffer = [0; 64 * 1024];
     let mut size = 0;
@@ -75,7 +101,9 @@ fn local_folder(path: &Path) -> Result<(), Folder> {
         };
         current.push(name);
         match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_attributes() & 0x400 != 0 => return Err(Folder::Nonlocal),
+            Ok(meta) if meta.file_attributes() & REPARSE_POINT != 0 => {
+                return Err(Folder::Nonlocal);
+            }
             Ok(_) => (),
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Folder::Missing),
             Err(_) => return Err(Folder::Unreadable),
@@ -117,7 +145,7 @@ fn scan(path: &Path, check: bool) -> (Folder, Vec<LocalFile>) {
         let regular = regular
             && item.metadata().is_ok_and(|meta| {
                 use std::os::windows::fs::MetadataExt;
-                meta.file_attributes() & 0x400 == 0
+                meta.file_attributes() & REPARSE_POINT == 0
             });
         let sha256 = if regular && check {
             checksum(&item.path()).ok()
@@ -148,7 +176,8 @@ fn collect(check: bool) -> Result<Inventory> {
         let invalid = |_| "Invalid GitHub release metadata.".to_owned();
         Ok(Releases {
             latest: serde_json::from_str(&read("/latest")?).map_err(invalid)?,
-            recent: serde_json::from_str(&read("?per_page=10")?).map_err(invalid)?,
+            recent: read("?per_page=10")
+                .and_then(|json| serde_json::from_str(&json).map_err(invalid)),
         })
     }))
 }
@@ -253,5 +282,17 @@ mod tests {
             checked[0].sha256.as_deref(),
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn verification_refuses_a_file_with_an_active_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("busy.lua");
+        let writer = fs::File::create(&path).unwrap();
+        let (_, files) = scan(temp.path(), true);
+        assert!(files[0].unreadable && files[0].sha256.is_none());
+        drop(writer);
+        assert!(checksum(&path).is_ok());
     }
 }

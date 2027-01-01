@@ -21,7 +21,10 @@ fn release(tag: &str, digest: Option<&str>) -> Release {
 }
 
 fn checked(files: Vec<LocalFile>, latest: Release, recent: Vec<Release>) -> Inventory {
-    let mut releases = Some(Releases { latest, recent });
+    let mut releases = Some(Releases {
+        latest,
+        recent: Ok(recent),
+    });
     inventory(Folder::Scanned, files, true, |repo| match repo {
         "rojo-rbx/rojo" => Ok(releases.take().unwrap()),
         _ => Err("Offline.".into()),
@@ -142,7 +145,7 @@ fn incomplete_scan_and_multiple_assets_fail_closed() {
         if repo == "rojo-rbx/rojo" {
             Ok(Releases {
                 latest: release("v1", Some(&digest)),
-                recent: vec![],
+                recent: Ok(vec![]),
             })
         } else {
             Err("Unavailable.".into())
@@ -178,7 +181,7 @@ fn stability_changes_and_conflicting_sources_block_verification() {
         }
         Ok(Releases {
             latest: latest(),
-            recent,
+            recent: Ok(recent),
         })
     });
     let copy = row(&collision, "file:copy.rbxm");
@@ -200,4 +203,34 @@ fn oversized_worker_inventory_keeps_the_catalog_and_reports_truncation() {
     assert!(report.entries.len() > 7);
     assert_eq!(row(&report, "resurface").evidence, Evidence::Manual);
     assert!(serde_json::to_vec(&report).unwrap().len() < crate::operations::QUERY_LIMIT);
+}
+
+#[test]
+fn incomplete_history_and_undisplayable_tags_still_count_as_conflicts() {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let latest = || release("v1", Some(&digest));
+    let report = inventory(Folder::Scanned, vec![file("copy.rbxm")], true, |repo| {
+        let recent = match repo {
+            "rojo-rbx/rojo" => Ok(Vec::new()),
+            "Kampfkarren/hoarcekat" => Err("Timeout.".into()),
+            _ => return Err("Offline.".into()),
+        };
+        Ok(Releases {
+            latest: latest(),
+            recent,
+        })
+    });
+    assert_eq!(row(&report, "file:copy.rbxm").evidence, Evidence::Ambiguous);
+    assert!(
+        row(&report, "hoarcekat")
+            .note
+            .as_ref()
+            .unwrap()
+            .contains("Timeout")
+    );
+    let long = release(&"x".repeat(129), Some(&digest));
+    let report = checked(vec![file("Rojo.rbxm")], latest(), vec![long]);
+    let rojo = row(&report, "rojo-plugin");
+    assert_eq!(rojo.evidence, Evidence::Unverified);
+    assert!(rojo.version.is_none());
 }
