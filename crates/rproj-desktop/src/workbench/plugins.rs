@@ -9,6 +9,7 @@ pub(super) struct Session {
     reading: bool,
     request: u64,
     pending: Option<bool>,
+    active_check: Option<u64>,
     error: Option<String>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
@@ -23,6 +24,7 @@ impl Session {
             reading: false,
             request: 0,
             pending: None,
+            active_check: None,
             error: None,
             focus: cx.focus_handle().tab_stop(true),
             scroll: UniformListScrollHandle::new(),
@@ -45,16 +47,23 @@ impl Session {
     fn begin(&mut self, check: bool) -> Option<u64> {
         // Reopening the page must supersede an earlier online result. Coalesce
         // repeated local requests and never start a second check from a busy page.
-        if self.pending == Some(false) || (check && self.pending.is_some()) {
+        if self.pending == Some(false) || (check && self.active_check.is_some()) {
             return None;
         }
         self.request = self.request.wrapping_add(1);
         self.pending = Some(check);
+        if check {
+            self.active_check = Some(self.request);
+        }
         self.error = None;
         Some(self.request)
     }
 
     pub(super) fn accept(&mut self, request: u64, result: Result<Inventory, String>) {
+        // A superseded worker still holds the single online slot until it exits.
+        if self.active_check == Some(request) {
+            self.active_check = None;
+        }
         if self.request != request {
             return;
         }
@@ -98,13 +107,12 @@ impl Workbench {
 
     pub(super) fn load_plugins(&mut self, check: bool, cx: &mut Context<Self>) {
         let session = &mut self.plugins;
-        let Some(request) = session.begin(check) else {
+        let Some(client) = self.client.clone() else {
+            session.inventory = None;
             cx.notify();
             return;
         };
-        let Some(client) = self.client.clone() else {
-            session.pending = None;
-            session.inventory = None;
+        let Some(request) = session.begin(check) else {
             cx.notify();
             return;
         };
@@ -338,7 +346,7 @@ impl Workbench {
                     .child(
                         Button::new("plugin-check")
                             .label("Check for updates")
-                            .disabled(busy)
+                            .disabled(busy || state.active_check.is_some())
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.plugins.focus.focus(w, cx);
                                 this.load_plugins(true, cx);
@@ -356,6 +364,8 @@ impl Workbench {
             } else {
                 "Scanning local files…"
             });
+        } else if state.active_check.is_some() {
+            page = page.child("Finishing the previous release check…");
         }
         if state.pending != Some(false)
             && let Some(report) = &state.inventory
@@ -399,9 +409,11 @@ mod tests {
                 let current = session.begin(false).unwrap();
                 let report = inventory(Folder::Missing, vec![], false, |_| panic!("network"));
                 session.accept(current, Ok(report));
+                assert!(session.begin(true).is_none());
                 session.accept(old, Err("Stale response".into()));
                 assert_eq!(session.inventory.as_ref().unwrap().folder, Folder::Missing);
                 assert!(session.error.is_none());
+                assert!(session.begin(true).is_some());
             })
         });
     }
