@@ -8,7 +8,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use rproj_core::serve::{Mode, Session, State};
+use rproj_core::serve::{Identity, Mode, Session, State};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
@@ -41,14 +41,7 @@ pub(super) fn show(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn recent(
-    root: &Path,
-    expected: Option<&rproj_core::serve::Identity>,
-) -> Result<String> {
-    // The owner saves the log before publishing terminal status. Read in reverse
-    // order so a successful final write wins over the previous snapshot.
-    // Standalone logs remain readable even when the status file is damaged.
-    let status = session::last_session(root).ok().flatten();
+fn read_latest(root: &Path) -> Result<Option<Log>> {
     let log = session::read::<Log>(root, LOG)?;
     if let Some(id) = session::read::<String>(root, LATEST)? {
         ensure!(
@@ -56,12 +49,44 @@ pub(super) fn recent(
             "Recent output is unavailable for the last background session. Check local storage before retrying."
         );
     }
+    Ok(log)
+}
+
+pub(super) fn recent(root: &Path, expected: Option<&Identity>) -> Result<String> {
+    // The owner saves the log before publishing terminal status. Read in reverse
+    // order so a successful final write wins over the previous snapshot.
+    // Standalone logs remain readable even when the status file is damaged.
+    let status = session::last_session(root).ok().flatten();
+    recent_with_status(root, expected, status)
+}
+
+fn recent_with_status(
+    root: &Path,
+    expected: Option<&Identity>,
+    mut status: Option<Session>,
+) -> Result<String> {
+    let mut log = read_latest(root)?;
     if let Some(owner) = expected {
+        const CHANGED: &str = "Serve changed sessions. Reopen logs for the current session.";
+        let current = session::last_session(root)?.context(CHANGED)?;
+        ensure!(
+            current.mode == Mode::Background && current.identity() == *owner,
+            CHANGED
+        );
+        // The first status read may have failed or raced the terminal write.
+        // Read the tail after that publication and check ownership again.
+        if matches!(current.state, State::Stopped | State::Failed)
+            && status.as_ref() != Some(&current)
+        {
+            log = read_latest(root)?;
+            ensure!(session::last_owner(root)?.as_ref() == Some(owner), CHANGED);
+        }
+        status = Some(current);
         ensure!(
             log.as_ref().is_some_and(
                 |log| log.session.mode == Mode::Background && log.session.identity() == *owner
-            ) && session::last_owner(root)?.as_ref() == Some(owner),
-            "Serve changed sessions. Reopen logs for the current session."
+            ),
+            CHANGED
         );
     }
     let Some(mut log) = log else {
@@ -288,12 +313,17 @@ fn incomplete_output_uses_only_its_own_terminal_status() {
     }
     .save(root)
     .unwrap();
+    let owner = record.session.identity();
+    std::fs::write(root.join("session.json"), b"broken").unwrap();
+    assert!(recent(root, None).unwrap().contains("startup"));
+    assert!(recent(root, Some(&owner)).is_err());
     // Only the status write succeeded after the listener exited.
     record.session.message = "Listener exited. Recent output may be incomplete.".into();
     record.publish(root, State::Failed).unwrap();
-    let owner = record.session.identity();
     let text = recent(root, Some(&owner)).unwrap();
     assert!(text.contains("startup") && text.contains(&record.session.message));
+    // Desktop couldn't read the initial status but can now verify the owner.
+    assert_eq!(recent_with_status(root, Some(&owner), None).unwrap(), text);
 
     record.session.project = root.join("other.project.json");
     record.publish(root, State::Failed).unwrap();
