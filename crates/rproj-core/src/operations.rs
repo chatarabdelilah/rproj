@@ -15,7 +15,7 @@ use std::{
 };
 
 pub const WORKER_FLAG: &str = "--rproj-workbench";
-const QUERY_LIMIT: usize = 2 * 1024 * 1024 + 4096;
+pub(crate) const QUERY_LIMIT: usize = 2 * 1024 * 1024 + 4096;
 
 // Only failures after a successful spawn can leave owned teardown unconfirmed.
 // Keep startup errors distinct so frontends can recover without a close lock.
@@ -132,6 +132,19 @@ pub struct WorkbenchClient {
 }
 
 impl WorkbenchClient {
+    pub fn plugins(&self, check: bool) -> Result<crate::plugins::Inventory> {
+        let verb = if check {
+            "plugins-check-v1"
+        } else {
+            "plugins-v1"
+        };
+        let text = query(&self.worker, &[WORKER_FLAG, verb], None)?;
+        let inventory: crate::plugins::Inventory =
+            serde_json::from_str(&text).context("Invalid Studio plugin inventory.")?;
+        ensure!(inventory.checked == check, "Unexpected plugin check mode.");
+        Ok(inventory)
+    }
+
     pub fn updates_support(&self) -> Result<()> {
         let version = query(&self.worker, &[WORKER_FLAG, "updates-support"], None)
             .context("Update discovery requires a matching desktop/CLI distribution")?;
@@ -336,6 +349,9 @@ fn query(worker: &Path, args: &[&str], project: Option<&Path>) -> Result<String>
             let _ = child.wait();
             if serving {
                 bail!("CLI control timed out. Check \"rproj serve status\" before retrying.");
+            }
+            if matches!(args.get(1), Some(&"plugins-v1" | &"plugins-check-v1")) {
+                bail!("Studio plugin inventory timed out. Refresh to try again.");
             }
             bail!("CLI control timed out; inspect Watch status before retrying");
         }

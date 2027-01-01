@@ -252,6 +252,18 @@ impl Workbench {
                             .flex_none(),
                     )
                     .child(self.setup_entry("machine-setup", cx))
+                    .child(
+                        Button::new("plugins")
+                            .ghost()
+                            .w_full()
+                            .icon(Section::Plugins.icon())
+                            .label(Section::Plugins.title())
+                            .child(div().flex_1())
+                            .selected(section == Some(Section::Plugins))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.show_plugins(window, cx)),
+                            ),
+                    )
                     .child(self.saved_entry(cx))
                     .child(self.template_entry(cx))
                     .child(self.catalog_entry(cx)),
@@ -862,7 +874,7 @@ impl Render for Workbench {
         } else if self.test_args.visible && !self.inline_arguments() {
             self.render_test_arguments(stacked, cx)
         } else {
-            let current = if self.project.is_none() {
+            let current = if self.project.is_none() && self.section != Section::Plugins {
                 Section::Home
             } else {
                 self.section
@@ -870,6 +882,7 @@ impl Render for Workbench {
             section = Some(current);
             let body = match current {
                 Section::Home => self.render_home(compact, cx),
+                Section::Plugins => self.render_plugins(stacked, cx),
                 Section::Updates => self.render_updates(window, cx),
                 Section::Overview => self.render_overview(compact, cx),
                 Section::Dependencies | Section::Tools | Section::Checks => {

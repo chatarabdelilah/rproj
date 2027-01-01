@@ -50,6 +50,16 @@ reopens the original pair if registration and the matching worker check pass.
 Desktop reads the local result before network discovery. A failed self-check
 leaves manual recovery in the helper. It never forces a reinstall.
 
+### Studio Plugin Inventory
+
+The [CLI and worker](../src/commands/plugins.rs) scan the Windows Studio plugin
+directory without creating it. The [Desktop page](../crates/rproj-desktop/src/workbench/plugins.rs)
+requests `plugins-v1` on entry. Only `plugins-check-v1` and `rproj plugins check`
+hash the files and request bounded public release metadata. The
+[shared evidence rules](../crates/rproj-core/src/plugins.rs) use the Studio catalog
+and report ambiguous matches, incomplete scans and missing checksums. Neither
+operation writes setup selections, ownership or installation confirmations.
+
 ### Machine Setup and project creation
 
 Machine Setup loads saved selections, derives an ordered queue, and asks for
