@@ -97,23 +97,25 @@ impl Fixture {
     }
 }
 
+#[track_caller]
 fn failure(cmd: &mut Command, expected: &str) -> String {
     let output = cmd.output().unwrap();
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
         !output.status.success() && error.contains(expected),
-        "{output:?}"
+        "Expected failure containing {expected:?}, got {output:?}"
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("Serving \""));
     error.into_owned()
 }
 
+#[track_caller]
 fn success(cmd: &mut Command, expected: &str) -> String {
     let output = cmd.output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && text.contains(expected),
-        "{output:?}"
+        "Expected success containing {expected:?}, got {output:?}"
     );
     text.into_owned()
 }
@@ -636,14 +638,18 @@ fn background() {
     success(&mut command(&start), "Serving");
     fs::write(f.root.join("exit-listener"), "").unwrap();
     let deadline = Instant::now() + Duration::from_secs(8);
-    loop {
+    let failed = loop {
         let output = command(&status).output().unwrap();
         if String::from_utf8_lossy(&output.stdout).contains("Serve failed") {
-            break;
+            break String::from_utf8_lossy(&output.stdout).into_owned();
         }
         assert!(Instant::now() < deadline, "{output:?}");
         std::thread::sleep(Duration::from_millis(50));
-    }
+    };
+    assert!(
+        !failed.contains("Recent output may be incomplete"),
+        "{failed}"
+    );
     success(&mut command(&logs), "Fixture listener exited");
     failure(&mut command(&stop), "Serve failed");
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
@@ -673,6 +679,7 @@ fn background() {
     success(&mut command(&start), "Serving");
     // Deny replacement of the final log but allow status publication.
     use std::os::windows::fs::OpenOptionsExt;
+    let logging = query().identity();
     let _log = fs::OpenOptions::new()
         .read(true)
         .share_mode(1)
@@ -684,6 +691,11 @@ fn background() {
         "{stopped}"
     );
     success(&mut command(&status), "Cannot save Serve logs");
+    success(&mut command(&logs), "Recent output may be incomplete");
+    let Report::Logs { text, .. } = report(Control::Logs(logging)) else {
+        panic!("Missing logs after Stop")
+    };
+    assert!(text.contains("Cannot save Serve logs"), "{text}");
     TcpListener::bind(("127.0.0.1", selected)).unwrap();
     failure(&mut command(&start), "Cannot save Serve logs");
     failure(&mut command(&logs), "Recent output is unavailable");

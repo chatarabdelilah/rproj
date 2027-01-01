@@ -301,7 +301,11 @@ pub(super) async fn current(root: &Path, stop: bool) -> Result<Option<Session>> 
 }
 
 pub(super) fn last_owner(root: &Path) -> Result<Option<Identity>> {
-    Ok(read::<Record>(root, RECORD)?.map(|record| record.session.identity()))
+    Ok(last_session(root)?.map(|session| session.identity()))
+}
+
+pub(super) fn last_session(root: &Path) -> Result<Option<Session>> {
+    Ok(read::<Record>(root, RECORD)?.map(|record| record.session))
 }
 
 async fn checked(root: &Path, stop: bool, expected: Option<&Identity>) -> Result<Option<Session>> {
@@ -444,9 +448,7 @@ async fn wait_for_stop(root: &Path, session: &Session) -> Result<Session> {
 }
 
 pub(super) fn cached_session(root: &Path, id: &str) -> Result<Option<Session>> {
-    Ok(read::<Record>(root, RECORD)?
-        .map(|r| r.session)
-        .filter(|s| s.id == id))
+    Ok(last_session(root)?.filter(|s| s.id == id))
 }
 
 #[test]
