@@ -107,11 +107,20 @@ fn conflicting_tags_or_files_never_pick_a_winner() {
     let conflict = checked(
         vec![file("Rojo.rbxm")],
         latest(),
-        vec![release("v1", Some(&digest))],
+        vec![{
+            let mut older = release("v1", Some(&digest));
+            older.assets[0].name = "Rojo.RBXM".into();
+            older
+        }],
     );
     let rojo = row(&conflict, "rojo-plugin");
     assert_eq!(rojo.evidence, Evidence::Ambiguous);
     assert!(rojo.version.is_none());
+
+    let mut candidate = release("v2-rc", Some(&digest));
+    candidate.prerelease = true;
+    let report = checked(vec![file("Rojo.rbxm")], latest(), vec![candidate]);
+    assert!(row(&report, "rojo-plugin").version.is_none());
 
     let changed = checked(vec![file("Rojo.rbxm")], latest(), vec![release("v2", None)]);
     let rojo = row(&changed, "rojo-plugin");

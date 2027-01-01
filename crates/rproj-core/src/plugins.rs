@@ -239,10 +239,12 @@ fn plugin_assets<'a>(tool: &ToolEntry, release: &'a Release) -> impl Iterator<It
         ToolKind::StudioPluginViaCli { .. } => ".rbxm",
         _ => unreachable!("only release-backed Studio plugins are checked"),
     };
-    release
-        .assets
-        .iter()
-        .filter(move |asset| asset.name.ends_with(suffix))
+    release.assets.iter().filter(move |asset| {
+        asset
+            .name
+            .get(asset.name.len().saturating_sub(suffix.len())..)
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(suffix))
+    })
 }
 
 /// A release with multiple plugin assets does not tell us which is the
@@ -276,23 +278,29 @@ fn observe(
         && valid_tag(&releases.latest.tag_name);
     let complete = valid_latest && !changed && releases.recent.is_ok();
     for release in records() {
-        if release.draft || release.prerelease {
+        if release.draft {
             continue;
         }
         let ambiguous = plugin_assets(tool, release).nth(1).is_some();
         multiple |= ambiguous;
+        // A public prerelease can contradict a stable match, but can never
+        // establish a version on its own.
+        let eligible =
+            complete && !ambiguous && !release.prerelease && valid_tag(&release.tag_name);
         for asset in plugin_assets(tool, release) {
             let digest = valid_digest(asset);
             for candidate in &mut *files {
                 let matched = digest
                     .zip(candidate.file.sha256.as_deref())
                     .is_some_and(|(digest, local)| digest.eq_ignore_ascii_case(local));
-                if (matched || candidate.file.name.eq_ignore_ascii_case(&asset.name))
+                if (matched
+                    || (!release.prerelease
+                        && candidate.file.name.eq_ignore_ascii_case(&asset.name)))
                     && !candidate.keys.contains(&tool.key)
                 {
                     candidate.keys.push(tool.key);
                 }
-                if matched && (!complete || ambiguous || !valid_tag(&release.tag_name)) {
+                if matched && !eligible {
                     candidate.conflict = true;
                 } else if matched && !candidate.tags.contains(&release.tag_name) {
                     candidate.tags.push(release.tag_name.clone());

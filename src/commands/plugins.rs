@@ -13,6 +13,10 @@ use crate::steps::studio_plugin::studio_plugins_dir;
 
 #[cfg(windows)]
 const REPARSE_POINT: u32 = 0x400;
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+#[cfg(windows)]
+const SHARE_READ: u32 = 1;
 
 fn checksum(path: &Path) -> io::Result<String> {
     let mut options = fs::OpenOptions::new();
@@ -20,8 +24,6 @@ fn checksum(path: &Path) -> io::Result<String> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        const SHARE_READ: u32 = 1;
         // Never follow a replacement link. Deny writes and replacement until
         // the digest and final metadata have both been checked.
         options
@@ -70,11 +72,12 @@ fn checksum(path: &Path) -> io::Result<String> {
 }
 
 #[cfg(windows)]
-fn local_folder(path: &Path) -> Result<(), Folder> {
-    use std::os::windows::fs::MetadataExt;
+fn local_folder(path: &Path) -> Result<Vec<fs::File>, Folder> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use std::path::{Component, Prefix};
     use winsafe::co::DRIVE;
 
+    const BACKUP_SEMANTICS: u32 = 0x0200_0000;
     // Reject UNC and device paths before querying the filesystem. Check
     // each component before traversing it, including redirected parents.
     let mut parts = path.components();
@@ -95,29 +98,42 @@ fn local_folder(path: &Path) -> Result<(), Folder> {
     }
     let mut current = std::path::PathBuf::from(prefix.as_os_str());
     current.push(r"\");
+    // Keep every checked directory open without delete sharing through
+    // enumeration and hashing. Validate the handle before descending.
+    let mut guards = Vec::new();
     for part in parts {
         let Component::Normal(name) = part else {
             return Err(Folder::Nonlocal);
         };
         current.push(name);
-        match fs::symlink_metadata(&current) {
-            Ok(meta) if meta.file_attributes() & REPARSE_POINT != 0 => {
-                return Err(Folder::Nonlocal);
-            }
-            Ok(_) => (),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Folder::Missing),
-            Err(_) => return Err(Folder::Unreadable),
+        let directory = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ)
+            .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS)
+            .open(&current)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => Folder::Missing,
+                _ => Folder::Unreadable,
+            })?;
+        let meta = directory.metadata().map_err(|_| Folder::Unreadable)?;
+        if meta.file_attributes() & REPARSE_POINT != 0 {
+            return Err(Folder::Nonlocal);
         }
+        if !meta.is_dir() {
+            return Err(Folder::Unreadable);
+        }
+        guards.push(directory);
     }
-    Ok(())
+    Ok(guards)
 }
 
 fn scan(path: &Path, check: bool) -> (Folder, Vec<LocalFile>) {
     let mut files = Vec::new();
     #[cfg(windows)]
-    if let Err(status) = local_folder(path) {
-        return (status, files);
-    }
+    let _guards = match local_folder(path) {
+        Ok(guards) => guards,
+        Err(status) => return (status, files),
+    };
     let directory = match fs::read_dir(path) {
         Ok(directory) => directory,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return (Folder::Missing, files),
@@ -262,8 +278,23 @@ mod tests {
             r"\\example.invalid\share\Plugins",
             r"\\?\UNC\example.invalid\share\Plugins",
         ] {
-            assert_eq!(local_folder(Path::new(path)), Err(Folder::Nonlocal));
+            assert_eq!(local_folder(Path::new(path)).unwrap_err(), Folder::Nonlocal);
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scan_guards_keep_the_parent_and_plugin_directory_in_place() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("Roblox");
+        let plugins = parent.join("Plugins");
+        let moved = temp.path().join("moved");
+        fs::create_dir_all(&plugins).unwrap();
+        let guards = local_folder(&plugins).unwrap();
+        assert!(fs::rename(&plugins, &moved).is_err());
+        assert!(fs::rename(&parent, &moved).is_err());
+        drop(guards);
+        fs::rename(&parent, &moved).unwrap();
     }
 
     #[test]
